@@ -1,0 +1,21 @@
+{
+  "name": "respdi-cloudflare",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RESPdi em Cloudflare Workers + D1 + Static Assets",
+  "scripts": {
+    "build:data": "python3 scripts/build_data.py",
+    "build:pages": "python3 scripts/build_pages.py",
+    "build": "npm run build:data && npm run build:pages",
+    "dev": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy",
+    "deploy:dry": "npm run build && wrangler deploy --dry-run --outdir=.wrangler/dry-run",
+    "d1:import:local": "wrangler d1 execute respdi-db --local --file=data/respdi.sql --yes",
+    "d1:import:remote": "wrangler d1 execute respdi-db --remote --file=data/respdi.sql --yes",
+    "check": "node --check src/index.js && node --check static/app.js",
+    "test:smoke": "bash scripts/smoke_test.sh"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}

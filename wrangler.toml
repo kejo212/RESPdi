@@ -1,0 +1,31 @@
+name = "respdi"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Os arquivos de `dist/` são gerados por `npm run build:pages`.
+# O Worker só é acionado para rotas que não existem como arquivo estático
+# (por exemplo, /api/* e /catalogo).
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "none"
+# O Worker precisa interceptar o arquivo de verificação do Google antes do
+# redirecionamento automático de .html para a URL sem extensão.
+run_worker_first = ["/google*.html"]
+
+# Substitua o database_id pelo ID retornado por `wrangler d1 create respdi-db`.
+# O workflow do GitHub Actions também pode preencher este valor a partir do
+# segredo D1_DATABASE_ID.
+[[d1_databases]]
+binding = "DB"
+database_name = "respdi-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[vars]
+FIREBASE_URL = "https://respdi-1b63d-default-rtdb.firebaseio.com"
+CODIGO_CADASTRO_PADRAO = "78467812836"
+GOOGLE_DRIVE_FOLDER_ID = "13tBBSrXMsu2NGW0jCSvrzIE9epV-Bw47"
+
+# Segredos (configure com `wrangler secret put` ou no painel da Cloudflare):
+#   GOOGLE_DRIVE_API_KEY

@@ -1,0 +1,14 @@
+# Dependências e artefatos de build
+node_modules/
+dist/
+data/
+.wrangler/
+.dev.vars
+__pycache__/
+*.pyc
+.DS_Store
+
+# Ambiente local
+.venv/
+venv/
+antenv/
