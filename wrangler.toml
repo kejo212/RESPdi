@@ -24,8 +24,11 @@ database_id = "00000000-0000-0000-0000-000000000000"
 
 [vars]
 FIREBASE_URL = "https://respdi-1b63d-default-rtdb.firebaseio.com"
-CODIGO_CADASTRO_PADRAO = "78467812836"
 GOOGLE_DRIVE_FOLDER_ID = "13tBBSrXMsu2NGW0jCSvrzIE9epV-Bw47"
 
 # Segredos (configure com `wrangler secret put` ou no painel da Cloudflare):
 #   GOOGLE_DRIVE_API_KEY
+#   CODIGO_CADASTRO_PADRAO  (código de aprovação automática do cadastro;
+#                            sem ele, todo cadastro cai na fila de aprovação)
+#   SESSION_SECRET          (assinatura dos tokens de sessão; obrigatório)
+#   FIREBASE_AUTH_SECRET    (opcional, quando o Firebase exige auth)

@@ -98,24 +98,39 @@ function normalizarTipo(valor) {
   return aliases[tipo] || tipo.replace(/ /g, "_");
 }
 
-// O lower() do SQLite só cobre ASCII. Estes replaces reproduzem o
-// str.lower() do Flask para as letras acentuadas usadas em português.
-const ACENTOS_MINUSCULOS = {
-  Á: "á", À: "à", Â: "â", Ã: "ã", Ä: "ä",
-  É: "é", È: "è", Ê: "ê", Ë: "ë",
-  Í: "í", Ì: "ì", Î: "î", Ï: "ï",
-  Ó: "ó", Ò: "ò", Ô: "ô", Õ: "õ", Ö: "ö",
-  Ú: "ú", Ù: "ù", Û: "û", Ü: "ü",
-  Ç: "ç", Ñ: "ñ",
+// Busca sem acento: "metodos" acha "métodos" e vice-versa. O lower() do
+// SQLite só cobre ASCII, então a cadeia de replace primeiro remove os acentos
+// (maiúsculos e minúsculos) e só depois deixa tudo minúsculo.
+const SEM_ACENTO = {
+  Á: "A", À: "A", Â: "A", Ã: "A", Ä: "A", Å: "A",
+  É: "E", È: "E", Ê: "E", Ë: "E",
+  Í: "I", Ì: "I", Î: "I", Ï: "I",
+  Ó: "O", Ò: "O", Ô: "O", Õ: "O", Ö: "O", Ø: "O",
+  Ú: "U", Ù: "U", Û: "U", Ü: "U",
+  Ç: "C", Ñ: "N", Ý: "Y",
+  á: "a", à: "a", â: "a", ã: "a", ä: "a", å: "a",
+  é: "e", è: "e", ê: "e", ë: "e",
+  í: "i", ì: "i", î: "i", ï: "i",
+  ó: "o", ò: "o", ô: "o", õ: "o", ö: "o", ø: "o",
+  ú: "u", ù: "u", û: "u", ü: "u",
+  ç: "c", ñ: "n", ý: "y",
 };
 
 function colunaBuscaSql(coluna) {
-  const normalizada = Object.entries(ACENTOS_MINUSCULOS).reduce(
-    (expressao, [maiuscula, minuscula]) =>
-      `replace(${expressao},'${maiuscula}','${minuscula}')`,
+  const normalizada = Object.entries(SEM_ACENTO).reduce(
+    (expressao, [comAcento, semAcento]) =>
+      `replace(${expressao},'${comAcento}','${semAcento}')`,
     coluna,
   );
   return `lower(${normalizada})`;
+}
+
+// Mesma normalização no texto digitado, para comparar com a coluna acima.
+function normalizarBusca(texto) {
+  return String(texto)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
 }
 
 const BUSCA_ENUNCIADO = colunaBuscaSql("enunciado");
@@ -135,13 +150,19 @@ async function fetchComTimeout(url, options = {}, timeoutMs = 12000) {
   }
 }
 
-function firebaseUrl(env, path) {
-  return `${env.FIREBASE_URL}/${path}.json`;
+function firebaseUrl(env, path, comCacheBust = false) {
+  const url = new URL(`${env.FIREBASE_URL}/${path}.json`);
+  if (comCacheBust) url.searchParams.set("t", String(Date.now()));
+  // Quando o dono fecha as regras do Firebase, o Worker passa a usar um segredo
+  // de banco (wrangler secret put FIREBASE_AUTH_SECRET) para continuar lendo.
+  const segredo = String(env.FIREBASE_AUTH_SECRET || "").trim();
+  if (segredo) url.searchParams.set("auth", segredo);
+  return url.toString();
 }
 
 async function fbGet(env, path) {
   try {
-    const res = await fetchComTimeout(`${firebaseUrl(env, path)}?t=${Date.now()}`, {
+    const res = await fetchComTimeout(firebaseUrl(env, path, true), {
       cache: "no-store",
     });
     if (!res.ok) return { ok: false, data: null };
@@ -163,11 +184,9 @@ async function fbGet(env, path) {
 
 async function fbWrite(env, path, method, data) {
   try {
-    const res = await fetchComTimeout(firebaseUrl(env, path), {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
+    const opcoes = { method, headers: { "Content-Type": "application/json" } };
+    if (data !== undefined) opcoes.body = JSON.stringify(data);
+    const res = await fetchComTimeout(firebaseUrl(env, path), opcoes);
     return res.ok;
   } catch (err) {
     console.error(`fb${method}`, path, err);
@@ -181,6 +200,10 @@ function fbPut(env, path, data) {
 
 function fbPatch(env, path, data) {
   return fbWrite(env, path, "PATCH", data);
+}
+
+function fbDelete(env, path) {
+  return fbWrite(env, path, "DELETE", undefined);
 }
 
 function fbPost(env, path, data) {
@@ -198,11 +221,9 @@ async function carregarUsuarios(env) {
     Array.isArray(resposta.data) ||
     Object.keys(resposta.data).length === 0
   ) {
-    const padrao = { davi: { senha: "1234", status: "aprovado", tags: [] } };
-    if (!(await fbPut(env, "usuarios", padrao))) {
-      throw new Error("Firebase indisponível para inicializar usuários.");
-    }
-    return padrao;
+    // Nunca criar conta administrativa com senha padrão: se o nó estiver vazio
+    // é um estado que precisa ser resolvido por fora, não por código.
+    throw new Error("Nenhum usuário cadastrado.");
   }
   return resposta.data;
 }
@@ -213,12 +234,13 @@ async function obterCodigoCadastro(env) {
     resposta.ok && resposta.data && typeof resposta.data === "object"
       ? resposta.data
       : {};
-  const codigo = String(
-    cfg.codigo_cadastro || env.CODIGO_CADASTRO_PADRAO || "78467812836",
-  );
-  return /^\d+$/.test(codigo)
-    ? codigo
-    : String(env.CODIGO_CADASTRO_PADRAO || "78467812836");
+  // Código configurado no Firebase ou em segredo do Worker. Sem nenhum dos
+  // dois o cadastro fecha para aprovação manual: nada de código fixo no repo.
+  for (const candidato of [cfg.codigo_cadastro, env.CODIGO_CADASTRO_PADRAO]) {
+    const codigo = String(candidato ?? "").trim();
+    if (/^\d+$/.test(codigo)) return codigo;
+  }
+  return "";
 }
 
 async function getOcultarIncompletas(env) {
@@ -234,6 +256,190 @@ async function getOcultarIncompletas(env) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Sessão (token assinado), senhas e limite de uso                     */
+/* ------------------------------------------------------------------ */
+
+// O plano gratuito do Workers dá ~10 ms de CPU por requisição. O PBKDF2 usa
+// 5.000 iterações (≈2 ms): o bastante para deixar o texto puro inviável de
+// brute force sem estourar o orçamento de CPU.
+const SENHA_PBKDF2_ITERACOES = 5000;
+const SENHA_PBKDF2_PREFIXO = "pbkdf2";
+const SESSION_TTL_SEGUNDOS = 30 * 24 * 60 * 60;
+
+function encoder() {
+  return new TextEncoder();
+}
+
+function bytesParaB64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function b64ParaBytes(texto) {
+  const normalizado = String(texto).replace(/-/g, "+").replace(/_/g, "/");
+  const pad = normalizado.length % 4 ? "=".repeat(4 - (normalizado.length % 4)) : "";
+  const bin = atob(normalizado + pad);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function textoParaB64Url(texto) {
+  return b64ParaB64Url(bytesParaB64(encoder().encode(texto)));
+}
+
+function b64ParaB64Url(b64) {
+  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function listaAdmins(env) {
+  return String(env.ADMIN_USERS || "davi")
+    .split(",")
+    .map((nome) => nome.trim())
+    .filter(Boolean);
+}
+
+function ehAdmin(env, user) {
+  return listaAdmins(env).includes(user);
+}
+
+async function chaveSessao(env) {
+  const segredo = String(env.SESSION_SECRET || "").trim();
+  if (!segredo) return null;
+  return crypto.subtle.importKey(
+    "raw",
+    encoder().encode(segredo),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"],
+  );
+}
+
+async function assinarHmac(texto, chave) {
+  const assinatura = await crypto.subtle.sign("HMAC", chave, encoder().encode(texto));
+  return b64ParaB64Url(bytesParaB64(new Uint8Array(assinatura)));
+}
+
+async function emitirToken(env, user) {
+  const chave = await chaveSessao(env);
+  if (!chave) return null;
+  const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_SEGUNDOS;
+  const corpo = `v1.${textoParaB64Url(user)}.${exp}`;
+  return `${corpo}.${await assinarHmac(corpo, chave)}`;
+}
+
+// Devolve {user, admin} quando o token é válido, ou null. O servidor nunca
+// confia no usuário que o cliente escreve na URL: ele vem do token.
+async function lerSessao(request, env) {
+  const chave = await chaveSessao(env);
+  if (!chave) return null;
+
+  const cabecalho = request.headers.get("Authorization") || "";
+  const token = cabecalho.startsWith("Bearer ") ? cabecalho.slice(7).trim() : "";
+  if (!token) return null;
+
+  const partes = token.split(".");
+  if (partes.length !== 4 || partes[0] !== "v1") return null;
+
+  const corpo = `${partes[0]}.${partes[1]}.${partes[2]}`;
+  let valido = false;
+  try {
+    valido = await crypto.subtle.verify(
+      "HMAC",
+      chave,
+      b64ParaBytes(partes[3]),
+      encoder().encode(corpo),
+    );
+  } catch {
+    valido = false;
+  }
+  if (!valido) return null;
+
+  const exp = Number.parseInt(partes[2], 10);
+  if (!Number.isFinite(exp) || Math.floor(Date.now() / 1000) > exp) return null;
+
+  let user;
+  try {
+    user = new TextDecoder().decode(b64ParaBytes(partes[1]));
+  } catch {
+    return null;
+  }
+  if (!user || user.length > 120) return null;
+  return { user, admin: ehAdmin(env, user) };
+}
+
+async function chaveDerivada(senha) {
+  return crypto.subtle.importKey("raw", encoder().encode(senha), "PBKDF2", false, [
+    "deriveBits",
+  ]);
+}
+
+async function derivarSenha(senha, salt, iteracoes) {
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: iteracoes, hash: "SHA-256" },
+    await chaveDerivada(senha),
+    256,
+  );
+  return new Uint8Array(bits);
+}
+
+async function gerarHashSenha(senha) {
+  try {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const hash = await derivarSenha(senha, salt, SENHA_PBKDF2_ITERACOES);
+    return `${SENHA_PBKDF2_PREFIXO}$${SENHA_PBKDF2_ITERACOES}$${bytesParaB64(salt)}$${bytesParaB64(hash)}`;
+  } catch (err) {
+    console.error("gerarHashSenha", err);
+    return null;
+  }
+}
+
+// Aceita o formato novo (pbkdf2$...) e o legado em texto puro, para migrar
+// cada conta no primeiro login sem derrubar ninguém.
+async function conferirSenha(senha, armazenada) {
+  const texto = String(armazenada ?? "");
+  if (texto.startsWith(`${SENHA_PBKDF2_PREFIXO}$`)) {
+    const [, iteracoes, saltB64, hashB64] = texto.split("$");
+    const iter = Number.parseInt(iteracoes, 10);
+    if (!Number.isFinite(iter) || iter < 1000 || iter > 200000 || !saltB64 || !hashB64) {
+      return false;
+    }
+    try {
+      const esperado = b64ParaBytes(hashB64);
+      const obtido = await derivarSenha(senha, b64ParaBytes(saltB64), iter);
+      if (esperado.length !== obtido.length) return false;
+      let diff = 0;
+      for (let i = 0; i < esperado.length; i += 1) diff |= esperado[i] ^ obtido[i];
+      return diff === 0;
+    } catch {
+      return false;
+    }
+  }
+  return texto.length > 0 && safeEqual(texto, String(senha ?? ""));
+}
+
+// Limite por isolate em memória: não é global entre réplicas, mas já corta
+// força bruta e spam de cadastro/reportes no mesmo ponto de entrada.
+const usoPorChave = new Map();
+
+function limiteDeUso(request, chave, maximo, janelaMs) {
+  const agora = Date.now();
+  const registro = usoPorChave.get(chave);
+  if (!registro || agora >= registro.fim) {
+    usoPorChave.set(chave, { total: 1, fim: agora + janelaMs });
+    if (usoPorChave.size > 5000) usoPorChave.clear();
+    return true;
+  }
+  registro.total += 1;
+  return registro.total <= maximo;
+}
+
+function ipDoRequest(request) {
+  return String(request.headers.get("CF-Connecting-IP") || "desconhecido");
+}
+
+/* ------------------------------------------------------------------ */
 /* Autenticação e administração                                        */
 /* ------------------------------------------------------------------ */
 
@@ -241,39 +447,82 @@ async function apiLogin(request, env) {
   const dados = await lerJson(request);
   if (!dados) return json({ erro: "Requisição inválida." }, 400, NO_STORE);
 
-  let db;
-  try {
-    db = await carregarUsuarios(env);
-  } catch {
-    return json({ erro: "Não foi possível acessar o banco de usuários." }, 503, NO_STORE);
-  }
-
   const user = String(dados.username ?? "");
   const senha = String(dados.password ?? "");
-  const info = Object.prototype.hasOwnProperty.call(db, user) ? db[user] : null;
-
-  if (info && typeof info === "object" && String(info.senha ?? "") === senha) {
-    if (info.status === "pendente") {
-      return json({ erro: "Cadastro em análise pelo Davi." }, 403, NO_STORE);
-    }
-    if (info.status === "negado") {
-      return json({ erro: "Cadastro negado." }, 403, NO_STORE);
-    }
-    if (info.status === "bloqueado") {
-      return json({ erro: "Conta bloqueada." }, 403, NO_STORE);
-    }
-    info.ultimo_acesso = formatDateTime();
-    if (!(await fbPut(env, "usuarios", db))) {
-      return json({ erro: "Não foi possível registrar o acesso." }, 500, NO_STORE);
-    }
-    return json({ sucesso: true, admin: user === "davi" }, 200, NO_STORE);
+  if (!user || !senha || user.length > 120 || senha.length > 200) {
+    return json({ erro: "Informe usuário e senha." }, 400, NO_STORE);
   }
 
-  return json({ erro: "Usuário ou senha incorretos." }, 401, NO_STORE);
+  if (!limiteDeUso(request, `login:${ipDoRequest(request)}`, 12, 60000)) {
+    return json(
+      { erro: "Muitas tentativas de acesso. Aguarde um minuto e tente novamente." },
+      429,
+      NO_STORE,
+    );
+  }
+
+  // Lê só o registro de quem está entrando, em vez do nó inteiro de usuários.
+  const leitura = await fbGet(env, `usuarios/${encodeURIComponent(user)}`);
+  if (!leitura.ok) {
+    return json({ erro: "Não foi possível acessar o banco de usuários." }, 503, NO_STORE);
+  }
+  const info = leitura.data;
+  if (!info || typeof info !== "object" || Array.isArray(info)) {
+    return json({ erro: "Usuário ou senha incorretos." }, 401, NO_STORE);
+  }
+
+  if (!(await conferirSenha(senha, info.senha))) {
+    registrarLog(`LOGIN: tentativa inválida para ${user}.`);
+    return json({ erro: "Usuário ou senha incorretos." }, 401, NO_STORE);
+  }
+
+  if (info.status === "pendente") {
+    return json({ erro: "Cadastro em análise pelo Davi." }, 403, NO_STORE);
+  }
+  if (info.status === "negado") {
+    return json({ erro: "Cadastro negado." }, 403, NO_STORE);
+  }
+  if (info.status === "bloqueado") {
+    return json({ erro: "Conta bloqueada." }, 403, NO_STORE);
+  }
+
+  // Migração: conta ainda em texto puro passa a guardar o hash no primeiro
+  // acesso. Falha aqui não pode derrubar o login.
+  const alteracoes = { ultimo_acesso: formatDateTime() };
+  if (!String(info.senha ?? "").startsWith(`${SENHA_PBKDF2_PREFIXO}$`)) {
+    const hash = await gerarHashSenha(senha);
+    if (hash) alteracoes.senha = hash;
+  }
+  if (!(await fbPatch(env, `usuarios/${encodeURIComponent(user)}`, alteracoes))) {
+    console.error("apiLogin: falha ao registrar o acesso de", user);
+  }
+
+  const token = await emitirToken(env, user);
+  if (!token) {
+    return json(
+      { erro: "Sessão não configurada no servidor (SESSION_SECRET)." },
+      503,
+      NO_STORE,
+    );
+  }
+
+  registrarLog(`LOGIN: ${user} acessou.`);
+  return json(
+    { sucesso: true, admin: ehAdmin(env, user), token },
+    200,
+    NO_STORE,
+  );
 }
 
 async function apiCadastro(request, env) {
   const dados = (await lerJson(request)) || {};
+  if (!limiteDeUso(request, `cadastro:${ipDoRequest(request)}`, 8, 300000)) {
+    return json(
+      { erro: "Muitas tentativas de cadastro. Tente novamente em alguns minutos." },
+      429,
+      NO_STORE,
+    );
+  }
   let db;
   try {
     db = await carregarUsuarios(env);
@@ -286,6 +535,9 @@ async function apiCadastro(request, env) {
 
   if (!user || !senha) {
     return json({ erro: "Preencha o usuário e a senha." }, 400, NO_STORE);
+  }
+  if (senha.length > 200) {
+    return json({ erro: "A senha é longa demais." }, 400, NO_STORE);
   }
   if (
     /[.$#\[\]/]/.test(user) ||
@@ -309,8 +561,9 @@ async function apiCadastro(request, env) {
     safeEqual(codigoInformado, await obterCodigoCadastro(env));
   const status = codigoValido ? "aprovado" : "pendente";
 
+  const hash = (await gerarHashSenha(senha)) || senha;
   db[user] = {
-    senha,
+    senha: hash,
     status,
     tags: Array.isArray(dados.tags) ? dados.tags : [],
     ultimo_acesso: "Nunca",
@@ -320,6 +573,7 @@ async function apiCadastro(request, env) {
     return json({ erro: "Erro no Firebase." }, 500, NO_STORE);
   }
 
+  registrarLog(`CADASTRO: ${user} criado com status ${status}.`);
   return json(
     {
       sucesso: true,
@@ -329,6 +583,13 @@ async function apiCadastro(request, env) {
     200,
     NO_STORE,
   );
+}
+
+function semSenha(info) {
+  if (!info || typeof info !== "object" || Array.isArray(info)) return info;
+  const copia = { ...info };
+  delete copia.senha;
+  return copia;
 }
 
 async function apiAdminPendentes(env) {
@@ -341,7 +602,7 @@ async function apiAdminPendentes(env) {
   const pendentes = {};
   for (const [usuario, info] of Object.entries(db)) {
     if (info && typeof info === "object" && info.status === "pendente") {
-      pendentes[usuario] = info;
+      pendentes[usuario] = semSenha(info);
     }
   }
   return json(pendentes, 200, NO_STORE);
@@ -356,63 +617,56 @@ async function apiAdminUsuariosAtivos(env) {
   }
   const ativos = {};
   for (const [usuario, info] of Object.entries(db)) {
-    if (usuario === "davi") continue;
+    if (listaAdmins(env).includes(usuario)) continue;
     if (info && typeof info === "object" && info.status !== "pendente") {
-      ativos[usuario] = info;
+      ativos[usuario] = semSenha(info);
     }
   }
   return json(ativos, 200, NO_STORE);
 }
 
-async function apiAdminResolver(request, env) {
+async function apiAdminResolver(request, env, sessao) {
   const dados = (await lerJson(request)) || {};
-  let db;
-  try {
-    db = await carregarUsuarios(env);
-  } catch {
-    return json({ erro: "Não foi possível carregar os usuários." }, 503, NO_STORE);
+  const acao = String(dados.acao ?? "");
+  if (!["aprovado", "negado", "bloqueado"].includes(acao)) {
+    return json({ erro: "Ação inválida." }, 400, NO_STORE);
   }
   const user = String(dados.username ?? "");
-  if (Object.prototype.hasOwnProperty.call(db, user) && db[user] && typeof db[user] === "object") {
-    db[user].status = dados.acao;
-    if (!(await fbPut(env, "usuarios", db))) {
-      return json({ erro: "Não foi possível salvar a alteração." }, 500, NO_STORE);
-    }
-    registrarLog(`ADMIN: Usuário ${user} alterado para ${dados.acao}.`);
-    return json({ sucesso: true }, 200, NO_STORE);
+  if (!user || user.length > 120) {
+    return json({ erro: "Usuário inválido." }, 400, NO_STORE);
   }
-  return json({ erro: "Não encontrado" }, 404, NO_STORE);
+  if (!(await fbPatch(env, `usuarios/${encodeURIComponent(user)}`, { status: acao }))) {
+    return json({ erro: "Não foi possível salvar a alteração." }, 500, NO_STORE);
+  }
+  registrarLog(
+    `ADMIN: ${sessao.user} alterou ${user} para ${acao}.`,
+  );
+  return json({ sucesso: true }, 200, NO_STORE);
 }
 
-async function apiAdminExcluir(request, env) {
+async function apiAdminExcluir(request, env, sessao) {
   const dados = (await lerJson(request)) || {};
-  let db;
-  try {
-    db = await carregarUsuarios(env);
-  } catch {
-    return json({ erro: "Não foi possível carregar os usuários." }, 503, NO_STORE);
-  }
   const user = String(dados.username ?? "");
-  if (user !== "davi" && Object.prototype.hasOwnProperty.call(db, user)) {
-    delete db[user];
-    if (!(await fbPut(env, "usuarios", db))) {
-      return json({ erro: "Não foi possível excluir o usuário." }, 500, NO_STORE);
-    }
-    registrarLog(`ADMIN: Usuário ${user} EXCLUÍDO.`);
-    return json({ sucesso: true }, 200, NO_STORE);
+  if (!user || user.length > 120 || user === sessao.user) {
+    return json({ erro: "Não autorizado" }, 403, NO_STORE);
   }
-  return json({ erro: "Não autorizado" }, 403, NO_STORE);
+  if (listaAdmins(env).includes(user)) {
+    return json({ erro: "Não é possível excluir um administrador." }, 403, NO_STORE);
+  }
+  // DELETE apaga só o caminho do usuário, sem regravar o nó inteiro.
+  if (!(await fbDelete(env, `usuarios/${encodeURIComponent(user)}`))) {
+    return json({ erro: "Não foi possível excluir o usuário." }, 500, NO_STORE);
+  }
+  registrarLog(`ADMIN: Usuário ${user} EXCLUÍDO por ${sessao.user}.`);
+  return json({ sucesso: true }, 200, NO_STORE);
 }
 
 function apiAdminLogs() {
   return json(sysLogs, 200, NO_STORE);
 }
 
-async function apiAdminCodigoCadastro(request, env) {
+async function apiAdminCodigoCadastro(request, env, sessao) {
   const dados = (await lerJson(request)) || {};
-  if (dados.username !== "davi") {
-    return json({ erro: "Não autorizado" }, 403, NO_STORE);
-  }
 
   let db;
   try {
@@ -420,13 +674,12 @@ async function apiAdminCodigoCadastro(request, env) {
   } catch {
     return json({ erro: "Não foi possível carregar o administrador." }, 503, NO_STORE);
   }
-  const admin = db.davi && typeof db.davi === "object" ? db.davi : {};
+  const admin = db[sessao.user] && typeof db[sessao.user] === "object" ? db[sessao.user] : {};
   const senhaInformada = String(dados.senha_admin ?? "");
-  const senhaCorreta = String(admin.senha ?? "");
   if (
     admin.status !== "aprovado" ||
-    !senhaCorreta ||
-    !safeEqual(senhaInformada, senhaCorreta)
+    !senhaInformada ||
+    !(await conferirSenha(senhaInformada, admin.senha))
   ) {
     return json(
       { erro: "Confirme a senha do administrador para continuar." },
@@ -465,11 +718,8 @@ async function apiAdminCodigoCadastro(request, env) {
   return json({ sucesso: true }, 200, NO_STORE);
 }
 
-async function apiAdminConfig(request, env) {
+async function apiAdminConfig(request, env, sessao) {
   const dados = (await lerJson(request)) || {};
-  if (dados.username !== "davi") {
-    return json({ erro: "Não autorizado" }, 403, NO_STORE);
-  }
   const novoStatus = Boolean(dados.ocultar_incompletas);
   const respostaConfig = await fbGet(env, "config");
   const cfg =
@@ -481,7 +731,7 @@ async function apiAdminConfig(request, env) {
     return json({ erro: "Erro ao salvar a configuração." }, 500, NO_STORE);
   }
   configCache = { value: novoStatus, expires: Date.now() + 15000 };
-  registrarLog(`ADMIN: Ocultar Incompletas alterado para = ${novoStatus}`);
+  registrarLog(`ADMIN: ${sessao.user} alterou Ocultar Incompletas para ${novoStatus}`);
   return json({ sucesso: true }, 200, NO_STORE);
 }
 
@@ -505,7 +755,7 @@ async function apiAdminEstatisticasUsuarios(env) {
   const allUserdata = respostaUserdata.ok ? respostaUserdata.data : null;
   const stats = [];
   for (const [usuario, info] of Object.entries(dbUsers)) {
-    if (usuario === "davi") continue;
+    if (listaAdmins(env).includes(usuario)) continue;
     let respondidas = 0;
     if (
       allUserdata &&
@@ -645,14 +895,25 @@ async function apiSyncPost(request, env, user) {
   return json({ sucesso: true }, 200, NO_STORE);
 }
 
-async function apiReportar(request, env) {
+async function apiReportar(request, env, sessao) {
   const dados = (await lerJson(request)) || {};
-  await fbPost(env, "reportes", {
-    id_questao: dados.id ?? "?",
-    erro: dados.motivo ?? "?",
-    usuario: dados.usuario ?? "visitante",
+  const id = String(dados.id ?? "").slice(0, 40);
+  const motivo = String(dados.motivo ?? "").trim().slice(0, 1000);
+  if (!motivo) {
+    return json({ erro: "Descreva o problema encontrado." }, 400, NO_STORE);
+  }
+  if (!limiteDeUso(request, `reporte:${sessao.user}`, 10, 300000)) {
+    return json({ erro: "Muitos reportes. Tente novamente mais tarde." }, 429, NO_STORE);
+  }
+  const ok = await fbPost(env, "reportes", {
+    id_questao: id || "?",
+    erro: motivo,
+    usuario: sessao.user,
     data: formatDateTime(),
   });
+  if (!ok) {
+    return json({ erro: "Não foi possível registrar o reporte." }, 502, NO_STORE);
+  }
   return json({ sucesso: true }, 200, NO_STORE);
 }
 
@@ -693,7 +954,7 @@ function montarWhere(body, ocultarIncompletas) {
     params.push(JSON.stringify(subassuntos));
   }
 
-  const palavra = String(body.palavraChave ?? "").toLowerCase();
+  const palavra = normalizarBusca(body.palavraChave ?? "");
   if (palavra) {
     temFiltro = true;
     clauses.push(
@@ -795,7 +1056,7 @@ function montarWhere(body, ocultarIncompletas) {
   };
 }
 
-async function apiQuestoes(request, env) {
+async function apiQuestoes(request, env, sessao) {
   const body = (await lerJson(request)) || {};
   try {
     const ocultarIncompletas = await getOcultarIncompletas(env);
@@ -803,7 +1064,10 @@ async function apiQuestoes(request, env) {
 
     const pagina = Math.max(1, Number.parseInt(body.pagina, 10) || 1);
     let limite = Number.parseInt(body.limite, 10) || 20;
-    limite = Math.min(Math.max(limite, 1), MAX_LIMIT);
+    // Sem sessão o banco inteiro não sai daqui: um lote grande exportaria a
+    // base e gastaria o limite de leitura do D1 em duas requisições.
+    const teto = sessao ? MAX_LIMIT : 100;
+    limite = Math.min(Math.max(limite, 1), teto);
     const offset = (pagina - 1) * limite;
 
     let total = null;
@@ -932,13 +1196,10 @@ async function apiQuestoes(request, env) {
     );
   } catch (err) {
     console.error("apiQuestoes", err);
+    // 500 com corpo genérico: a mensagem crua do SQL não vai para o cliente.
     return json(
-      {
-        total: 0,
-        questoes: [],
-        erro_interno: err instanceof Error ? err.message : String(err),
-      },
-      200,
+      { total: 0, questoes: [], erro: "Não foi possível carregar as questões." },
+      500,
       NO_STORE,
     );
   }
@@ -952,7 +1213,10 @@ function apiQuestaoFiltros() {
   return json(filtrosQuestoes, 200, { "Cache-Control": CACHE_PUBLIC });
 }
 
-async function apiQuestaoResolucao(env, questaoId) {
+async function apiQuestaoResolucao(env, questaoId, sessao) {
+  if (!sessao) {
+    return json({ erro: "Sessão inválida. Entre novamente." }, 401, NO_STORE);
+  }
   const id = Number.parseInt(questaoId, 10);
   if (!Number.isFinite(id)) {
     return json({ erro: "Questão não encontrada." }, 404, NO_STORE);
@@ -972,7 +1236,8 @@ async function apiQuestaoResolucao(env, questaoId) {
       comentario: String(row.comentario ?? ""),
     },
     200,
-    { "Cache-Control": CACHE_PUBLIC },
+    // Sem cache compartilhado: é o gabarito, servido só para quem tem sessão.
+    NO_STORE,
   );
 }
 
@@ -980,7 +1245,61 @@ async function apiQuestaoResolucao(env, questaoId) {
 /* Google Drive                                                        */
 /* ------------------------------------------------------------------ */
 
-async function apiMateriaisDrive(env, url) {
+// Pastas já confirmadas dentro do acervo (por isolate). Evita refazer a
+// subida até a raiz a cada listagem da mesma pasta.
+const pastasConfirmadas = new Map();
+
+// Sobe a árvem de pastas até a raiz configurada. Sem isso a chave de API do
+// Worker viraria um navegador de qualquer pasta pública do Google Drive.
+async function pastaDoAcervo(env, parentId, apiKey) {
+  const raiz = String(
+    env.GOOGLE_DRIVE_FOLDER_ID || DEFAULT_DRIVE_FOLDER_ID,
+  ).trim();
+  if (!raiz || parentId === raiz) return true;
+  if (pastasConfirmadas.get(parentId) === true) return true;
+
+  let atual = parentId;
+  for (let nivel = 0; nivel < 10; nivel += 1) {
+    let resposta;
+    try {
+      resposta = await fetchComTimeout(
+        `${GOOGLE_DRIVE_API_URL}/${encodeURIComponent(atual)}` +
+          `?key=${encodeURIComponent(apiKey)}&fields=parents&supportsAllDrives=true`,
+        { headers: { Accept: "application/json" } },
+        8000,
+      );
+    } catch {
+      return false;
+    }
+    if (!resposta.ok) return false;
+
+    let meta;
+    try {
+      meta = await resposta.json();
+    } catch {
+      return false;
+    }
+    const pais = Array.isArray(meta.parents) ? meta.parents.map(String) : [];
+    if (pais.length === 0) return false;
+    if (pais.includes(raiz)) {
+      if (pastasConfirmadas.size > 500) pastasConfirmadas.clear();
+      pastasConfirmadas.set(parentId, true);
+      return true;
+    }
+    atual = pais[0];
+    if (atual === raiz) {
+      if (pastasConfirmadas.size > 500) pastasConfirmadas.clear();
+      pastasConfirmadas.set(parentId, true);
+      return true;
+    }
+  }
+  return false;
+}
+
+async function apiMateriaisDrive(env, url, sessao) {
+  if (!sessao) {
+    return json({ erro: "Sessão inválida. Entre novamente." }, 401, NO_STORE);
+  }
   const apiKey = String(env.GOOGLE_DRIVE_API_KEY || "").trim();
   if (!apiKey) {
     return json(
@@ -999,6 +1318,9 @@ async function apiMateriaisDrive(env, url) {
   const parentId = String(url.searchParams.get("parentId") || folderPadrao).trim();
   if (!parentId || parentId.length > 200 || !/^[A-Za-z0-9_-]+$/.test(parentId)) {
     return json({ erro: "Identificador de pasta inválido." }, 400, NO_STORE);
+  }
+  if (!(await pastaDoAcervo(env, parentId, apiKey))) {
+    return json({ erro: "Pasta fora do acervo." }, 403, NO_STORE);
   }
 
   const params = new URLSearchParams({
@@ -1088,7 +1410,8 @@ async function apiMateriaisDrive(env, url) {
       nextPageToken: dados.nextPageToken ?? null,
     },
     200,
-    { "Cache-Control": "public, max-age=60, stale-while-revalidate=300" },
+    // Só para quem tem sessão: nunca em cache compartilhado.
+    { "Cache-Control": "private, max-age=60" },
   );
 }
 
@@ -1100,36 +1423,63 @@ async function rotearApi(request, env, url) {
   const path = url.pathname;
   const method = request.method;
 
+  if (method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400",
+      },
+    });
+  }
+
+  // A sessão é calculada uma vez por requisição e só quando uma rota precisa.
+  let sessaoCache;
+  const sessaoDe = async () => {
+    if (sessaoCache === undefined) sessaoCache = await lerSessao(request, env);
+    return sessaoCache;
+  };
+
   if (path === "/api/login" && method === "POST") return apiLogin(request, env);
   if (path === "/api/cadastro" && method === "POST") return apiCadastro(request, env);
   if (path === "/api/config" && method === "GET") return apiConfig(env);
 
-  if (path === "/api/admin/pendentes" && method === "GET") {
-    return apiAdminPendentes(env);
-  }
-  if (path === "/api/admin/usuarios_ativos" && method === "GET") {
-    return apiAdminUsuariosAtivos(env);
-  }
-  if (path === "/api/admin/resolver" && method === "POST") {
-    return apiAdminResolver(request, env);
-  }
-  if (path === "/api/admin/excluir" && method === "POST") {
-    return apiAdminExcluir(request, env);
-  }
-  if (path === "/api/admin/logs" && method === "GET") {
-    return apiAdminLogs();
-  }
-  if (path === "/api/admin/codigo-cadastro" && method === "POST") {
-    return apiAdminCodigoCadastro(request, env);
-  }
-  if (path === "/api/admin/config" && method === "POST") {
-    return apiAdminConfig(request, env);
-  }
-  if (path === "/api/admin/estatisticas_usuarios" && method === "GET") {
-    return apiAdminEstatisticasUsuarios(env);
-  }
-  if (path === "/api/admin/reportes" && method === "GET") {
-    return apiAdminReportes(env);
+  // Todo o painel de administração passa a exigir sessão de administrador.
+  // Antes qualquer pessoa lia pendentes (com senha), aprovava, excluía e via logs.
+  if (path.startsWith("/api/admin/")) {
+    const sessao = await sessaoDe();
+    if (!sessao || !sessao.admin) {
+      return json({ erro: "Não autorizado." }, 403, NO_STORE);
+    }
+    if (path === "/api/admin/pendentes" && method === "GET") {
+      return apiAdminPendentes(env);
+    }
+    if (path === "/api/admin/usuarios_ativos" && method === "GET") {
+      return apiAdminUsuariosAtivos(env);
+    }
+    if (path === "/api/admin/resolver" && method === "POST") {
+      return apiAdminResolver(request, env, sessao);
+    }
+    if (path === "/api/admin/excluir" && method === "POST") {
+      return apiAdminExcluir(request, env, sessao);
+    }
+    if (path === "/api/admin/logs" && method === "GET") {
+      return apiAdminLogs();
+    }
+    if (path === "/api/admin/codigo-cadastro" && method === "POST") {
+      return apiAdminCodigoCadastro(request, env, sessao);
+    }
+    if (path === "/api/admin/config" && method === "POST") {
+      return apiAdminConfig(request, env, sessao);
+    }
+    if (path === "/api/admin/estatisticas_usuarios" && method === "GET") {
+      return apiAdminEstatisticasUsuarios(env);
+    }
+    if (path === "/api/admin/reportes" && method === "GET") {
+      return apiAdminReportes(env);
+    }
+    return json({ erro: "Rota não encontrada." }, 404, NO_STORE);
   }
 
   if (path.startsWith("/api/sync/") && (method === "GET" || method === "POST")) {
@@ -1137,14 +1487,29 @@ async function rotearApi(request, env, url) {
     if (!user || user.length > 120 || /[\/.#$\[\]]/.test(user)) {
       return json({ erro: "Usuário inválido." }, 400, NO_STORE);
     }
+    // O nome do usuário vem do token, não do endereço: sem isso qualquer pessoa
+    // lia e escrevia o progresso de qualquer conta só trocando a URL.
+    const sessao = await sessaoDe();
+    if (!sessao) {
+      return json({ erro: "Sessão inválida. Entre novamente." }, 401, NO_STORE);
+    }
+    if (sessao.user !== user) {
+      registrarLog(`SYNC: ${sessao.user} tentou acessar dados de ${user}.`);
+      return json({ erro: "Não autorizado." }, 403, NO_STORE);
+    }
     return method === "GET"
       ? apiSyncGet(env, user)
       : apiSyncPost(request, env, user);
   }
 
   if (path === "/api/reportar" && method === "POST") {
-    return apiReportar(request, env);
+    const sessao = await sessaoDe();
+    if (!sessao) {
+      return json({ erro: "Sessão inválida. Entre novamente." }, 401, NO_STORE);
+    }
+    return apiReportar(request, env, sessao);
   }
+
   if (path === "/api/categorias" && method === "GET") return apiCategorias();
   if (path === "/api/questao-filtros" && method === "GET") {
     return apiQuestaoFiltros();
@@ -1153,11 +1518,21 @@ async function rotearApi(request, env, url) {
     return apiQuestaoResolucao(
       env,
       decodeURIComponent(path.slice("/api/questao-resolucao/".length)),
+      await sessaoDe(),
     );
   }
-  if (path === "/api/questoes" && method === "POST") return apiQuestoes(request, env);
+  if (path === "/api/questoes" && method === "POST") {
+    return apiQuestoes(request, env, await sessaoDe());
+  }
   if (path === "/api/materiais/drive" && method === "GET") {
-    return apiMateriaisDrive(env, url);
+    const sessao = await sessaoDe();
+    if (!sessao) {
+      return json({ erro: "Sessão inválida. Entre novamente." }, 401, NO_STORE);
+    }
+    if (!limiteDeUso(request, `drive:${sessao.user}`, 60, 60000)) {
+      return json({ erro: "Muitas consultas. Aguarde um minuto." }, 429, NO_STORE);
+    }
+    return apiMateriaisDrive(env, url, sessao);
   }
 
   return json({ erro: "Rota não encontrada." }, 404, NO_STORE);

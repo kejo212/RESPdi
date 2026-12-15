@@ -56,6 +56,8 @@
         document.getElementById('logout-btn').addEventListener('click', () => {
             if(confirm("Tem certeza que deseja sair?")) {
                 localStorage.removeItem('currentUser');
+                localStorage.removeItem('respAdmin');
+                try { localStorage.removeItem('respToken'); sessionStorage.clear(); } catch (e) {}
                 window.location.href = '/';
             }
         });

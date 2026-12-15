@@ -148,6 +148,19 @@ npx wrangler secret put GOOGLE_DRIVE_API_KEY
 O ID da pasta padrão está em `wrangler.toml` na variável
 `GOOGLE_DRIVE_FOLDER_ID`.
 
+### 5b. Configurar os segredos de sessão e cadastro (obrigatórios)
+
+```bash
+npx wrangler secret put SESSION_SECRET          # gere com: openssl rand -hex 32
+npx wrangler secret put CODIGO_CADASTRO_PADRAO  # código de aprovação automática
+```
+
+- `SESSION_SECRET`: assina os tokens de sessão devolvidos pelo login. Sem ele,
+  o login responde 503 e ninguém consegue entrar.
+- `CODIGO_CADASTRO_PADRAO`: código que aprova o cadastro automaticamente.
+  Sem ele, todo cadastro cai na fila de aprovação do administrador. O valor
+  saiu do `wrangler.toml` de propósito (o repositório é público).
+
 ### 6. Publicar
 
 ```bash
@@ -162,12 +175,13 @@ vez de forma interativa.
 ### 7. Validar
 
 ```bash
-BASE_URL=https://respdi.<subdominio>.workers.dev npm run test:smoke
+SMOKE_ADMIN_USER=davi SMOKE_ADMIN_SENHA='senha-do-admin' \
+  BASE_URL=https://respdi.<subdominio>.workers.dev npm run test:smoke
 ```
 
 O teste verifica páginas, categorias, filtros, busca com acentos, resolução,
-10.000 questões, login inválido e proteções administrativas. Ele não altera
-dados de usuário.
+10.000 questões (com sessão), limite de 100 questões sem sessão, login
+inválido e proteções administrativas. Ele não altera dados de usuário.
 
 ## Publicação pelo GitHub Actions
 

@@ -19,6 +19,65 @@ let leitorConcluidoUsuario = false;
 let fonteLeitorUsuario = 16;
 let temporizadorSimulado = null;
 
+// ---- Sessão: token devolvido pelo /api/login e enviado em toda chamada ----
+const RESP_TOKEN_KEY = 'respToken';
+
+function respToken() {
+    try { return localStorage.getItem(RESP_TOKEN_KEY) || ''; } catch (e) { return ''; }
+}
+function respGuardarToken(token) {
+    try {
+        if (token) localStorage.setItem(RESP_TOKEN_KEY, token);
+        else localStorage.removeItem(RESP_TOKEN_KEY);
+    } catch (e) {}
+}
+function respEncerrarSessao() {
+    respGuardarToken('');
+    try {
+        localStorage.removeItem('currentUser');
+        localStorage.removeItem('respAdmin');
+        sessionStorage.clear();
+    } catch (e) {}
+}
+
+// Todas as chamadas /api/* saem com o token da sessão. O servidor ignora o
+// "usuario" escrito pela interface e usa o que está no token assinado.
+const respFetchOriginal = window.fetch.bind(window);
+window.fetch = function (entrada, init) {
+    const url = typeof entrada === 'string' ? entrada : (entrada && entrada.url) || '';
+    const ehApi = url.startsWith('/api/');
+    const opcoes = Object.assign({}, init || {});
+    if (ehApi) {
+        const token = respToken();
+        if (token) {
+            const cabecalhos = new Headers(opcoes.headers || undefined);
+            cabecalhos.set('Authorization', 'Bearer ' + token);
+            opcoes.headers = cabecalhos;
+        }
+    }
+    return respFetchOriginal(entrada, opcoes).then(function (resposta) {
+        const ignorar = url.startsWith('/api/login') || url.startsWith('/api/cadastro');
+        if (ehApi && resposta.status === 401 && !ignorar && localStorage.getItem('currentUser')) {
+            // Sessão expirada ou removida no servidor: volta para a entrada.
+            respEncerrarSessao();
+            if (window.location.pathname !== '/') window.location.replace('/');
+        }
+        return resposta;
+    }, function (erro) {
+        // Sem este tratamento, queda de rede ou worker fora do ar deixava cada
+        // botão "sumir" sem aviso. Vira uma resposta de erro que a própria
+        // interface já sabe mostrar.
+        console.error('Falha na chamada', url, erro);
+        if (ehApi) {
+            return new Response(
+                JSON.stringify({ erro: 'Falha de conexão com o servidor. Tente novamente.' }),
+                { status: 503, headers: { 'Content-Type': 'application/json; charset=utf-8' } }
+            );
+        }
+        throw erro;
+    });
+};
+
 const RESP_USER_DATA_CACHE_TTL = 10 * 60 * 1000;
 const RESP_USER_DATA_DEFAULTS = {
     progresso: {}, cadernos: [], historico: [], listas: [], simulados: [],
@@ -83,7 +142,12 @@ async function fazerLogin() {
     try {
         const res = await fetch('/api/login', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({username: u, password: p}) });
         const data = await res.json();
-        if(res.ok && data.sucesso) { localStorage.setItem('currentUser', u); window.location.replace('/dashboard'); } else { alert(data.erro); }
+        if(res.ok && data.sucesso) {
+            localStorage.setItem('currentUser', u);
+            respGuardarToken(data.token || '');
+            if (data.admin) localStorage.setItem('respAdmin', '1'); else localStorage.removeItem('respAdmin');
+            window.location.replace('/dashboard');
+        } else { alert(data.erro); }
     } catch (e) { alert("Erro de conexão."); }
 }
 
@@ -458,6 +522,17 @@ function renderizarQuestoesUI(questoes, isCaderno = false) {
         let textoEnunciado = q.enunciado.replace(/^Enunciado\s*:\s*/i, '');
         let prefixoNumeracao = isCaderno ? `<span class="font-black text-blue-600 block mb-2 md:inline md:mr-2">Questão ${idx + 1}:</span>` : '';
 
+        // Imagem da questão (chave "imagem" dentro de metadados, quando existe).
+        let imagemHtml = '';
+        const caminhoImagem = (q.metadados && typeof q.metadados === 'object') ? String(q.metadados.imagem || '') : '';
+        if (caminhoImagem && (caminhoImagem.startsWith('/') || /^https?:\/\//i.test(caminhoImagem))) {
+            let srcImagem = caminhoImagem;
+            try { srcImagem = encodeURI(caminhoImagem); } catch (e) { srcImagem = ''; }
+            if (srcImagem) {
+                imagemHtml = `<img src="${srcImagem}" alt="Imagem da questão ${q.id}" loading="lazy" class="mt-4 max-w-full rounded-xl border border-gray-200 bg-gray-50" onerror="this.remove()">`;
+            }
+        }
+
         let alts = `<div class="mt-6 space-y-3 w-full" id="alts-${q.id}">`;
         q.alternativas.forEach(alt => {
             const letra = alt.charAt(0);
@@ -472,7 +547,7 @@ function renderizarQuestoesUI(questoes, isCaderno = false) {
         const btnRes = `<div class="question-controls-footer mt-6 w-full border-t border-gray-100 pt-4"><button type="button" onclick="mostrarResolucao('${q.id}', false)" class="question-resolution-link">Ver Resolução</button><div class="resp-question-actions">${btnReport}</div></div>`;
         const comHtml = `<div id="com-${q.id}" class="hidden mt-4 p-6 bg-blue-50 border border-blue-100 rounded-xl text-justify animate-fade-in w-full shadow-sm"><p class="font-black text-blue-900 mb-3 text-base md:text-lg">Gabarito: ${q.gabarito_letra}</p><p id="comentario-${q.id}" class="text-gray-800 leading-relaxed text-base break-words font-medium">${q.comentario || ''}</p></div>`;
 
-        container.innerHTML += `<div class="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-gray-200 mb-8 relative w-full">${tag}<div class="tema-dinamico-badge text-xs text-blue-500 bg-blue-50 inline-block px-3 py-1 rounded-full mb-4 font-bold tracking-widest uppercase break-words border border-blue-100">${q.temas_dinamicos.join(' • ')}</div><p class="text-base md:text-lg text-justify leading-relaxed font-bold text-gray-900 break-words">${prefixoNumeracao}${textoEnunciado}</p>${alts}${btnRes}${boxReport}${comHtml}</div>`;
+        container.innerHTML += `<div class="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-gray-200 mb-8 relative w-full">${tag}<div class="tema-dinamico-badge text-xs text-blue-500 bg-blue-50 inline-block px-3 py-1 rounded-full mb-4 font-bold tracking-widest uppercase break-words border border-blue-100">${q.temas_dinamicos.join(' • ')}</div><p class="text-base md:text-lg text-justify leading-relaxed font-bold text-gray-900 break-words">${prefixoNumeracao}${textoEnunciado}</p>${imagemHtml}${alts}${btnRes}${boxReport}${comHtml}</div>`;
     });
 }
 
@@ -626,7 +701,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const topbarAvatar = document.getElementById('topbar-avatar');
     if(topbarUsername && currentUser !== 'visitante') topbarUsername.innerText = currentUser;
     if(topbarAvatar && currentUser) topbarAvatar.innerText = currentUser.charAt(0).toUpperCase();
-    if (currentUser === 'davi' && document.getElementById('admin-panel')) { 
+    if (localStorage.getItem('respAdmin') === '1' && document.getElementById('admin-panel')) { 
         document.getElementById('admin-panel').classList.remove('hidden'); 
         carregarConfigGlobal();
         carregarPainelAdmin(); 

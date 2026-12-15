@@ -202,6 +202,12 @@ def normalizar(por_id: OrderedDict):
         comentario = limpar_texto(questao.get("comentario", ""))
         gabarito = limpar_texto(questao.get("gabarito_letra", "X")).strip().upper()
         metadados = metadados_saida(questao)
+        # Imagem da questão (710 registros com caminho em /images/...). Fica
+        # dentro do JSON de metadados, que já é devolvido pela API: evita uma
+        # migração de schema no D1 e a interface renderiza esta chave.
+        imagem = valor_metadado(questao, "imagem")
+        if imagem:
+            metadados["imagem"] = imagem
         metadados_json = json.dumps(metadados, ensure_ascii=False, separators=(",", ":"))
         alternativas_json = json.dumps(alternativas, ensure_ascii=False, separators=(",", ":"))
         tipo = tipo_da_questao(questao, alternativas)
