@@ -81,6 +81,7 @@ PAGES = [
     ("login.html", "index.html", "/"),
     ("dashboard.html", "dashboard.html", "/dashboard"),
     ("questoes.html", "questoes.html", "/questoes"),
+    ("colecoes.html", "colecoes.html", "/colecoes"),
     ("cadernos.html", "cadernos.html", "/cadernos"),
     ("perfil.html", "perfil.html", "/perfil"),
     ("listas.html", "listas.html", "/listas"),

@@ -1817,3 +1817,134 @@ function aplicarHistorico(index) {
         respAgendarContagemFiltros();
     }).catch(error=>mostrarToast(error.message||'Não foi possível recuperar o filtro.'));
 }
+
+// ==========================================
+// COLEÇÕES (unifica listas, simulados, cadernos, favoritos)
+// ==========================================
+
+let colecoesAtivas = [];
+let colecaoTipoAtivo = 'todas';
+
+function carregarColecoes() {
+    const container = document.getElementById('colecoes-container');
+    if (!container) return;
+
+    // Combine all collection types
+    colecoesAtivas = [
+        ...listasUsuario.map(x => ({...x, tipo: 'lista'})),
+        ...simuladosUsuario.map(x => ({...x, tipo: 'simulado'})),
+        ...cadernosUsuario.map(x => ({...x, tipo: 'caderno'})),
+        ...favoritosUsuario.map(x => ({...x, tipo: 'favorito'}))
+    ];
+
+    filtrarColecoes(colecaoTipoAtivo);
+}
+
+function filtrarColecoes(tipo) {
+    colecaoTipoAtivo = tipo;
+    const container = document.getElementById('colecoes-container');
+    if (!container) return;
+
+    const filtradas = tipo === 'todas' 
+        ? colecoesAtivas 
+        : colecoesAtivas.filter(x => x.tipo === tipo);
+
+    if (filtradas.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="empty-state-icon">📚</div>
+                <p>Nenhuma ${tipo === 'todas' ? 'coleção' : tipo} encontrada.</p>
+                <p style="font-size: 13px; color: var(--text-secondary); margin-top: 8px;">
+                    Crie uma lista ou simulado a partir dos filtros de questões.
+                </p>
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = filtradas.map(item => {
+        const qs = item.questoes || [];
+        const done = qs.filter(q => progressoUsuario[String(q.id)]).length;
+        const correct = qs.filter(q => progressoUsuario[String(q.id)]?.acertou).length;
+        
+        const icones = {
+            lista: '📄',
+            simulado: '⏱️',
+            caderno: '📓',
+            favorito: '⭐'
+        };
+        
+        const labels = {
+            lista: 'Lista',
+            simulado: 'Simulado',
+            caderno: 'Caderno',
+            favorito: 'Favorito'
+        };
+
+        return `
+            <div class="card" style="margin-bottom: 12px;">
+                <div style="display: flex; justify-content: space-between; align-items: start; gap: 12px;">
+                    <div style="flex: 1;">
+                        <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+                            <span style="font-size: 20px;">${icones[item.tipo]}</span>
+                            <h3 style="margin: 0; font-size: 16px;">${textoSeguro(item.nome)}</h3>
+                            <span class="badge" style="font-size: 11px;">${labels[item.tipo]}</span>
+                        </div>
+                        <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 8px;">
+                            ${qs.length} questões · Criado em ${item.data || '—'}
+                        </p>
+                        ${qs.length > 0 ? `
+                            <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">
+                                ${done} respondidas · ${correct} acertos
+                            </p>
+                        ` : ''}
+                    </div>
+                    <div style="display: flex; gap: 6px;">
+                        ${item.tipo !== 'favorito' ? `
+                            <button type="button" class="btn" onclick="abrirColecao('${item.id}', '${item.tipo}')" style="font-size: 12px; padding: 4px 10px;">
+                                Abrir
+                            </button>
+                        ` : ''}
+                        <button type="button" class="btn" onclick="excluirColecao('${item.id}', '${item.tipo}')" style="font-size: 12px; padding: 4px 10px; color: var(--color-red);">
+                            Excluir
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function abrirColecao(id, tipo) {
+    const item = colecoesAtivas.find(x => x.id === id && x.tipo === tipo);
+    if (!item) return;
+    
+    // For now, redirect to questoes with the collection loaded
+    // TODO: Implement dedicated collection viewer
+    if (tipo === 'favorito') {
+        window.location.href = '/favoritos';
+    } else {
+        window.location.href = '/listas';
+    }
+}
+
+function excluirColecao(id, tipo) {
+    if (!confirm('Excluir esta coleção? O histórico de respostas será preservado.')) return;
+    
+    if (tipo === 'lista') {
+        listasUsuario = listasUsuario.filter(x => String(x.id) !== String(id));
+        syncDB('listas', listasUsuario);
+    } else if (tipo === 'simulado') {
+        simuladosUsuario = simuladosUsuario.filter(x => String(x.id) !== String(id));
+        syncDB('simulados', simuladosUsuario);
+    } else if (tipo === 'caderno') {
+        cadernosUsuario = cadernosUsuario.filter(x => String(x.id) !== String(id));
+        syncDB('cadernos', cadernosUsuario);
+    } else if (tipo === 'favorito') {
+        favoritosUsuario = favoritosUsuario.filter(x => String(x.id) !== String(id));
+        syncDB('favoritos', favoritosUsuario);
+    }
+    
+    carregarColecoes();
+    mostrarToast('Coleção excluída.');
+}
