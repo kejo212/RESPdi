@@ -1,0 +1,456 @@
+/* RESPdi Notion-like Theme
+   Based on Notion's design tokens from https://github.com/heyman333/agent-notion-template-docs
+   Clean, minimal, neutral colors with proper typography hierarchy */
+
+:root {
+  /* Notion text colors */
+  --text-primary: #2C2C2B;
+  --text-secondary: #7D7A75;
+  --text-tertiary: #9B9A97;
+  
+  /* Backgrounds */
+  --bg-primary: #FFFFFF;
+  --bg-secondary: #F7F6F3;
+  --bg-hover: #F1F0EE;
+  
+  /* Borders and dividers */
+  --border-subtle: rgba(28, 19, 1, 0.11);
+  --border-default: #E6E5E3;
+  
+  /* Callout backgrounds (Notion palette) */
+  --callout-gray: #F9F8F7;
+  --callout-blue: #E5F2FC;
+  --callout-green: #E8F1EC;
+  --callout-yellow: #F9F3DC;
+  --callout-red: #FCE9E7;
+  
+  /* Notion text accent colors */
+  --color-gray: #7D7A75;
+  --color-blue: #387DC9;
+  --color-red: #CF5148;
+  --color-orange: #D27B2D;
+  --color-green: #50946E;
+  --color-purple: #9A6BB4;
+  
+  /* Spacing */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  
+  /* Shadows (subtle, Notion-style) */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 2px 4px rgba(0, 0, 0, 0.06);
+}
+
+/* Dark mode support (following Notion's dark palette) */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text-primary: #F0EFED;
+    --text-secondary: #ADA9A3;
+    --text-tertiary: #787774;
+    
+    --bg-primary: #191919;
+    --bg-secondary: #202020;
+    --bg-hover: #2C2C2C;
+    
+    --border-subtle: rgba(255, 255, 235, 0.1);
+    --border-default: #383836;
+    
+    --callout-gray: #202020;
+    --callout-blue: #233850;
+    --callout-green: #263D30;
+    --callout-yellow: #504425;
+    --callout-red: #502C29;
+  }
+}
+
+/* ============================================
+   TYPOGRAPHY (Notion scale)
+   ============================================ */
+
+body {
+  font-family: ui-sans-serif, -apple-system, system-ui, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1 {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  margin: 0 0 8px;
+}
+
+h2 {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  margin: 32px 0 8px;
+}
+
+h3 {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 24px 0 6px;
+}
+
+h4 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 16px 0 4px;
+}
+
+p {
+  margin: 8px 0;
+  line-height: 1.6;
+}
+
+strong {
+  font-weight: 600;
+}
+
+a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--border-default);
+  transition: text-decoration-color 0.15s ease;
+}
+
+a:hover {
+  text-decoration-color: var(--text-secondary);
+}
+
+/* ============================================
+   COMPONENTS (Notion blocks)
+   ============================================ */
+
+/* Meta line (date, author, tags) */
+.meta {
+  color: var(--text-secondary);
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+}
+
+.tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  background: var(--callout-blue);
+  color: var(--text-primary);
+}
+
+/* Callout blocks */
+.callout {
+  display: flex;
+  gap: 10px;
+  background: var(--callout-gray);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+  margin: 12px 0;
+  font-size: 15px;
+}
+
+.callout-blue { background: var(--callout-blue); }
+.callout-green { background: var(--callout-green); }
+.callout-yellow { background: var(--callout-yellow); }
+.callout-red { background: var(--callout-red); }
+
+.callout > .icon {
+  flex: none;
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+/* Divider */
+hr {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 16px 0;
+}
+
+/* Toggle/Details */
+details {
+  margin: 8px 0;
+  padding: 4px 0;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  transition: background 0.15s ease;
+}
+
+summary:hover {
+  background: var(--bg-hover);
+}
+
+/* Tables */
+.table-wrap {
+  overflow-x: auto;
+  margin: 16px 0;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+}
+
+th, td {
+  border: 1px solid var(--border-default);
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  background: var(--bg-secondary);
+  font-weight: 600;
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  cursor: pointer;
+  text-decoration: none;
+  transition: all 0.15s ease;
+}
+
+.btn:hover {
+  background: var(--bg-hover);
+}
+
+.btn-primary {
+  background: var(--color-blue);
+  color: white;
+  border-color: var(--color-blue);
+}
+
+.btn-primary:hover {
+  background: #2E6BB3;
+  border-color: #2E6BB3;
+}
+
+/* Forms */
+input[type="text"],
+input[type="password"],
+input[type="email"],
+input[type="search"],
+input[type="number"],
+select,
+textarea {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  transition: border-color 0.15s ease;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--color-blue);
+}
+
+/* Cards (minimal, Notion-style) */
+.card {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  margin: 12px 0;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Navigation sidebar (clean, minimal) */
+.sidebar {
+  background: var(--bg-primary);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 400;
+  transition: background 0.15s ease;
+}
+
+.sidebar-link:hover {
+  background: var(--bg-hover);
+}
+
+.sidebar-link.active {
+  background: var(--bg-secondary);
+  font-weight: 500;
+}
+
+/* Question card (clean, readable) */
+.question-card {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  margin: 16px 0;
+}
+
+.question-statement {
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  margin: 12px 0;
+  /* No bold, no justify - clean readable text */
+  font-weight: 400;
+  text-align: left;
+}
+
+.question-option {
+  display: block;
+  width: 100%;
+  padding: 12px 16px;
+  margin: 8px 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  text-align: left;
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.question-option:hover {
+  background: var(--bg-hover);
+  border-color: var(--color-blue);
+}
+
+.question-option.correct {
+  background: var(--callout-green);
+  border-color: var(--color-green);
+}
+
+.question-option.incorrect {
+  background: var(--callout-red);
+  border-color: var(--color-red);
+}
+
+/* Filter bar (compact, minimal) */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  margin: 16px 0;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: var(--callout-blue);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.filter-chip button {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* Status badges */
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.badge-success {
+  background: var(--callout-green);
+  color: var(--color-green);
+}
+
+.badge-error {
+  background: var(--callout-red);
+  color: var(--color-red);
+}
+
+.badge-warning {
+  background: var(--callout-yellow);
+  color: var(--color-orange);
+}
+
+/* Empty states */
+.empty-state {
+  text-align: center;
+  padding: 48px 24px;
+  color: var(--text-secondary);
+}
+
+.empty-state-icon {
+  font-size: 48px;
+  margin-bottom: 16px;
+}
+
+/* Loading states */
+.loading {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  h1 { font-size: 32px; }
+  h2 { font-size: 20px; }
+  
+  .question-card {
+    padding: 16px;
+  }
+  
+  .filter-bar {
+    flex-wrap: wrap;
+  }
+}

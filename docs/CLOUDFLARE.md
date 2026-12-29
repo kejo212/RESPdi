@@ -4,9 +4,14 @@ Este documento descreve a migração do RESPdi para **Cloudflare Workers + D1 +
 Static Assets**, mantendo a interface e os dados de usuário que já existem no
 Firebase.
 
-O objetivo é publicar o site em uma URL gratuita `*.workers.dev`, sem domínio
-próprio e sem hospedagem paga. O `main` e o deploy antigo no Azure continuam
-intactos até a validação e a aprovação da migração.
+O objetivo é publicar o site em uma URL gratuita `*.workers.dev` ou
+`*.pages.dev`, sem domínio próprio e sem hospedagem paga. O `main` e o deploy
+antigo no Azure continuam intactos até a validação e a aprovação da migração.
+
+Algumas redes de operadora bloqueiam o sufixo `workers.dev`. Por isso o projeto
+também publica uma fachada em **Cloudflare Pages** (`pages.dev`), que serve os
+arquivos estáticos e encaminha `/api/*` para o Worker existente. O Worker e o D1
+continuam sendo os mesmos.
 
 ## O que muda
 
@@ -55,8 +60,35 @@ Navegador
   metadados em `data/`.
 - `scripts/build_pages.py`: renderiza os templates Jinja em `dist/` e copia
   `static/`.
+- `scripts/build_pages_site.py`: copia `dist/` para `pages-dist/` e adiciona a
+  fachada do Pages.
+- `pages/_worker.js`: proxy de `/api/*` do Pages para o Worker.
+- `pages/_routes.json`: limita o proxy às rotas de API.
+- `pages/_redirects`: mantém `/catalogo` → `/questoes`.
 - `wrangler.toml`: configuração do Worker, Assets e binding D1.
 - `.github/workflows/cloudflare-*.yml`: validação, importação e deploy.
+
+### Fachada em pages.dev
+
+```text
+Navegador
+   │
+   ├── https://respdi-pages.pages.dev  ──► Pages (HTML/CSS/JS + assets)
+   │
+   └── https://respdi-pages.pages.dev/api/* ──► _worker.js (Pages)
+                                                   │
+                                                   └──► Worker atual ──► D1/Firebase
+```
+
+O navegador só fala com `pages.dev`. O Pages encaminha as APIs para o Worker
+`https://respdi.respdi-cloudflare.workers.dev` dentro da rede da Cloudflare.
+Isso contorna bloqueios de operadora no sufixo `workers.dev` sem alterar o
+backend, o D1 ou os dados do Firebase. A URL `workers.dev` continua ativa como
+fallback.
+
+O arquivo `pages/_worker.js` também trata o arquivo de verificação do Google
+para que ele responda 200 no caminho exato com `.html`, sem o redirecionamento
+automático do Pages.
 
 Os contratos de `/api/questoes`, `/api/questao-resolucao`, `/api/categorias`,
 `/api/questao-filtros`, `/api/sync`, `/api/login`, `/api/cadastro`,
@@ -169,6 +201,53 @@ O teste verifica páginas, categorias, filtros, busca com acentos, resolução,
 10.000 questões, login inválido e proteções administrativas. Ele não altera
 dados de usuário.
 
+### 8. Publicar a fachada em pages.dev (opcional)
+
+Use esta etapa se alguma rede de usuário bloquear `*.workers.dev`. Ela não
+substitui nem apaga o Worker; apenas publica o frontend no Pages e encaminha as
+APIs para o Worker existente.
+
+Crie o projeto uma vez. O comando de criação do Wrangler 4 pode cair no modo
+unificado de Workers, então use a API de Pages:
+
+```bash
+export CLOUDFLARE_ACCOUNT_ID="<account-id>"
+export CLOUDFLARE_API_TOKEN="<api-token>"
+
+curl -s -X POST \
+  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects" \
+  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"respdi-pages","production_branch":"main"}'
+```
+
+A resposta traz `"subdomain": "respdi-pages.pages.dev"`. Depois, publique:
+
+```bash
+npm run deploy:pages
+```
+
+O script `deploy:pages` faz o build, gera `pages-dist/` e roda:
+
+```bash
+wrangler pages deploy pages-dist --project-name=respdi-pages --branch=main --force
+```
+
+O `--force` é **intencional**: o Wrangler 4 usa o modo unificado de Workers por
+padrão e passaria a publicar em `*.workers.dev`. O `--force` mantém o projeto no
+modo Pages legado, que é o que garante a URL `*.pages.dev`. Não remova essa flag
+sem trocar a estratégia de acesso.
+
+Valide a fachada:
+
+```bash
+BASE_URL=https://respdi-pages.pages.dev npm run test:smoke
+```
+
+O Pages não tem binding de D1. Ele só serve os arquivos estáticos e faz proxy de
+`/api/*` para o Worker. Se o nome do projeto Pages mudar, ajuste
+`deploy:pages` no `package.json`.
+
 ## Publicação pelo GitHub Actions
 
 O deploy automático fica desligado até a aprovação. O workflow
@@ -249,8 +328,11 @@ alterar o SQL.
 - `data/questao-filtros.json`: opções de metadados (vazio nesta base).
 - `data/meta.json`: totais e tamanhos da geração.
 - `dist/`: páginas renderizadas e cópia de `static/`.
+- `pages-dist/`: cópia de `dist/` com `_worker.js`, `_routes.json` e
+  `_redirects` para publicar no Pages.
 
-`data/`, `dist/`, `node_modules/` e `.wrangler/` são ignorados pelo Git.
+`data/`, `dist/`, `pages-dist/`, `node_modules/` e `.wrangler/` são ignorados
+pelo Git.
 
 O `filtros.json` da raiz continua sendo o arquivo usado pelo Flask no Azure. O
 Worker usa `data/filtros.json`, gerado no build. Não edite os dois à mão.
@@ -289,4 +371,6 @@ regras de segurança no Firebase e limites de abuso nos endpoints públicos.
 - [ ] `/api/questoes` com `limite: 10000` retorna 10.000 itens.
 - [ ] Login, cadastro e progresso continuam funcionando no Firebase.
 - [ ] A URL `workers.dev` abre sem domínio próprio.
+- [ ] A URL `pages.dev` abre e as APIs respondem pelo proxy.
+- [ ] O arquivo de verificação do Google responde 200 no Pages.
 - [ ] O `main` e o Azure continuam intactos até a aprovação.

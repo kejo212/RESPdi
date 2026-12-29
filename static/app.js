@@ -445,34 +445,50 @@ function excluirCaderno(id) { if(!confirm("Apagar este caderno definitivo?")) re
 // RENDERIZAÇÃO MESTRE & ESTATÍSTICAS
 // ==========================================
 function renderizarQuestoesUI(questoes, isCaderno = false) {
-    const container = document.getElementById('questoes-container'); if(!container) return; container.innerHTML = '';
-    if(!questoes || questoes.length === 0) { container.innerHTML = '<div class="p-8 bg-white rounded-2xl text-center text-gray-500 font-medium">Nenhuma questão encontrada com estes filtros.</div>'; return; }
+    const container = document.getElementById('questoes-container'); 
+    if(!container) return; 
+    container.innerHTML = '';
+    
+    if(!questoes || questoes.length === 0) { 
+        container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📝</div><p>Nenhuma questão encontrada com estes filtros.</p></div>'; 
+        return; 
+    }
 
     questoes.forEach((q, idx) => {
         const status = progressoUsuario[q.id];
         const respostaAnterior = Boolean(status && status.timestamp && status.escolhida && status.escolhida !== '-');
-        const classeResultado = respostaAnterior ? (status.acertou ? 'question-result-correct' : 'question-result-wrong') : 'is-hidden';
-        const textoResultado = respostaAnterior ? (status.acertou ? 'Você Acertou' : 'Você Errou') : '';
-        const tag = `<div id="resultado-questao-${q.id}" class="question-result-tag ${classeResultado}" role="status" aria-live="polite">${textoResultado}</div>`;
-
+        const classeResultado = respostaAnterior ? (status.acertou ? 'badge-success' : 'badge-error') : '';
+        const textoResultado = respostaAnterior ? (status.acertou ? '✓ Você acertou' : '✗ Você errou') : '';
+        
         let textoEnunciado = q.enunciado.replace(/^Enunciado\s*:\s*/i, '');
-        let prefixoNumeracao = isCaderno ? `<span class="font-black text-blue-600 block mb-2 md:inline md:mr-2">Questão ${idx + 1}:</span>` : '';
+        let prefixoNumeracao = isCaderno ? `<span style="font-weight: 600; color: var(--color-blue); margin-right: 8px;">Questão ${idx + 1}:</span>` : '';
 
-        let alts = `<div class="mt-6 space-y-3 w-full" id="alts-${q.id}">`;
+        let alts = `<div id="alts-${q.id}" style="margin: 16px 0;">`;
         q.alternativas.forEach(alt => {
             const letra = alt.charAt(0);
-            const btnClasses = "w-full text-justify p-4 border rounded-xl transition-all duration-300 text-base md:text-lg break-words shadow-sm font-medium bg-gray-50 border-gray-200 hover:border-green-400 hover:bg-white text-gray-800 ";
-            alts += `<button id="btn-${q.id}-${letra}" onclick="responderMestre('${q.id}', '${letra}', '${q.gabarito_letra}')" class="${btnClasses}">${alt}</button>`;
+            alts += `<button id="btn-${q.id}-${letra}" onclick="responderMestre('${q.id}', '${letra}', '${q.gabarito_letra}')" class="question-option">${alt}</button>`;
         });
         alts += `</div>`;
 
-        const iconeBandeira = `<svg class="w-6 h-6 inline-block" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9"></path></svg>`;
-        const btnReport = `<button type="button" onclick="document.getElementById('report-box-${q.id}').classList.toggle('hidden')" class="resp-question-action resp-question-report" title="Reportar erro" aria-label="Reportar erro">${iconeBandeira}<span class="sr-only">Reportar erro</span></button>`;
-        const boxReport = `<div id="report-box-${q.id}" class="hidden mt-4 p-5 bg-red-50 border border-red-100 rounded-xl animate-fade-in w-full"><p class="text-xs font-bold text-red-700 mb-2 uppercase tracking-wide">Reportar Problema</p><textarea id="texto-report-${q.id}" rows="2" class="w-full p-4 rounded-xl border border-red-200 text-base outline-none focus:ring-2 focus:ring-red-400 resize-none shadow-sm" placeholder="Ex: Gabarito incorreto..."></textarea><div class="flex justify-end gap-3 mt-3"><button onclick="document.getElementById('report-box-${q.id}').classList.add('hidden')" class="text-base text-gray-500 hover:underline px-3 font-medium">Cancelar</button><button onclick="enviarReporte('${q.id}')" class="text-base bg-red-500 hover:bg-red-600 text-white font-bold px-6 py-2 rounded-xl transition shadow-sm">Enviar ao Suporte</button></div></div>`;
-        const btnRes = `<div class="question-controls-footer mt-6 w-full border-t border-gray-100 pt-4"><button type="button" onclick="mostrarResolucao('${q.id}', false)" class="question-resolution-link">Ver Resolução</button><div class="resp-question-actions">${btnReport}</div></div>`;
-        const comHtml = `<div id="com-${q.id}" class="hidden mt-4 p-6 bg-blue-50 border border-blue-100 rounded-xl text-justify animate-fade-in w-full shadow-sm"><p class="font-black text-blue-900 mb-3 text-base md:text-lg">Gabarito: ${q.gabarito_letra}</p><p id="comentario-${q.id}" class="text-gray-800 leading-relaxed text-base break-words font-medium">${q.comentario || ''}</p></div>`;
+        const btnReport = `<button type="button" onclick="document.getElementById('report-box-${q.id}').classList.toggle('hidden')" class="btn" style="font-size: 13px; padding: 6px 12px;" title="Reportar erro">⚑ Reportar</button>`;
+        const boxReport = `<div id="report-box-${q.id}" class="hidden" style="margin-top: 12px; padding: 12px; background: var(--callout-red); border-radius: var(--radius-md);"><p style="font-size: 13px; font-weight: 600; margin-bottom: 8px;">Reportar problema</p><textarea id="texto-report-${q.id}" rows="2" placeholder="Ex: Gabarito incorreto..." style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); font-size: 13px; resize: none;"></textarea><div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;"><button onclick="document.getElementById('report-box-${q.id}').classList.add('hidden')" class="btn" style="font-size: 13px;">Cancelar</button><button onclick="enviarReporte('${q.id}')" class="btn" style="font-size: 13px; background: var(--color-red); color: white; border-color: var(--color-red);">Enviar</button></div></div>`;
+        
+        const btnRes = `<div style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-subtle); display: flex; gap: 8px; align-items: center;"><button type="button" onclick="mostrarResolucao('${q.id}', false)" class="btn" style="font-size: 13px;">Ver resolução</button>${btnReport}</div>`;
+        
+        const comHtml = `<div id="com-${q.id}" class="hidden" style="margin-top: 12px; padding: 12px; background: var(--callout-blue); border-radius: var(--radius-md);"><p style="font-weight: 600; margin-bottom: 8px;">Gabarito: ${q.gabarito_letra}</p><p id="comentario-${q.id}" style="font-size: 14px; line-height: 1.6;">${q.comentario || ''}</p></div>`;
 
-        container.innerHTML += `<div class="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-gray-200 mb-8 relative w-full">${tag}<div class="tema-dinamico-badge text-xs text-blue-500 bg-blue-50 inline-block px-3 py-1 rounded-full mb-4 font-bold tracking-widest uppercase break-words border border-blue-100">${q.temas_dinamicos.join(' • ')}</div><p class="text-base md:text-lg text-justify leading-relaxed font-bold text-gray-900 break-words">${prefixoNumeracao}${textoEnunciado}</p>${alts}${btnRes}${boxReport}${comHtml}</div>`;
+        const badge = `<div style="display: inline-block; padding: 2px 8px; background: var(--callout-blue); border-radius: var(--radius-sm); font-size: 12px; margin-bottom: 12px;">${q.temas_dinamicos.join(' • ')}</div>`;
+        const resultadoTag = respostaAnterior ? `<div id="resultado-questao-${q.id}" class="badge ${classeResultado}" role="status" aria-live="polite">${textoResultado}</div>` : '';
+
+        container.innerHTML += `<div class="question-card">
+            ${resultadoTag}
+            ${badge}
+            <div class="question-statement">${prefixoNumeracao}${textoEnunciado}</div>
+            ${alts}
+            ${btnRes}
+            ${boxReport}
+            ${comHtml}
+        </div>`;
     });
 }
 

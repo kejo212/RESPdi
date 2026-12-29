@@ -2,258 +2,115 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>RESPdi - Simulado</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RESPdi - Banco de Questões</title>
     <link rel="icon" type="image/png" href="/static/favicon.png">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="/static/theme.css?v=20261017-18">
-    <style>
-        .animate-fade-in-up { animation: fadeInUp 0.6s ease-out forwards; }
-        @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-        select[multiple]::-webkit-scrollbar { width: 6px; }
-        select[multiple]::-webkit-scrollbar-track { background: #f3f4f6; }
-        select[multiple]::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
-        
-        .hide-temas .tema-dinamico-badge { filter: blur(5px); opacity: 0.5; user-select: none; transition: all 0.3s ease; }
-        .hide-temas .tema-dinamico-badge:hover { filter: blur(0); opacity: 1; cursor: pointer; }
-        
-        .toggle-checkbox:checked { right: 0; border-color: #10B981; }
-        .toggle-checkbox:checked + .toggle-label { background-color: #10B981; }
-        .toggle-checkbox:checked + .toggle-label:after { transform: translateX(100%); border-color: white; }
-    </style>
+    <link rel="stylesheet" href="/static/notion-theme.css?v=1">
 </head>
-<body class="page-questions bg-gray-50 font-sans text-gray-800 pb-24 md:pb-10 overflow-x-hidden relative">
+<body>
     
     {% include 'sidebar.html' %}
-    
 
-    <div class="question-page-shell px-4 pt-6 md:pl-32 md:pt-8 md:pr-8 max-w-6xl mx-auto animate-fade-in-up">
-        <header class="question-page-header">
-            <div>
-                <span class="question-page-kicker">RESPdi · BANCO DE QUESTÕES</span>
-                <h1>Filtre questões de acordo com seu objetivo</h1>
-                <p>Combine os critérios, acompanhe o resultado e monte sua próxima sessão de estudos.</p>
-            </div>
-            <label class="question-anti-spoiler">
-                <span>Modo Anti-Spoiler</span>
-                <span class="question-switch">
-                    <input type="checkbox" id="toggle-temas" onchange="alternarTemas()">
-                    <span class="question-switch-track"></span>
-                </span>
-            </label>
+    <main style="max-width: 900px; margin: 0 auto; padding: 24px;">
+        <header style="margin-bottom: 24px;">
+            <h1>Banco de Questões</h1>
+            <p class="meta">Encontre questões por especialidade, assunto e status de resolução</p>
         </header>
 
-        <section id="question-filter-panel" class="question-filter-panel">
-            <div class="question-builder-toolbar">
-                <label class="question-search-box">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.5 4.5"></path></svg>
-                    <input type="search" id="f-busca" placeholder="Pesquise por palavra no enunciado ou na resolução..." autocomplete="off">
-                    <span>BUSCA</span>
-                </label>
-                <div class="question-toolbar-tools">
-                    <label class="question-page-size"><span>Exibir</span><select id="limite-pagina"><option value="20">20 / página</option><option value="50">50 / página</option><option value="100">100 / página</option></select></label>
-                    <button type="button" class="question-toolbar-button" onclick="gerarPDF()" title="Exportar questões em PDF">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11"></path><path d="m8 10 4 4 4-4"></path><path d="M5 17v3h14v-3"></path></svg><span>Exportar PDF</span>
-                    </button>
-                    <button type="button" class="question-toolbar-button" onclick="abrirModalCaderno()" title="Salvar como caderno">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H20v18H7.5A2.5 2.5 0 0 0 5 22z"></path><path d="M5 4.5V22"></path><path d="M9 7h7M9 11h7"></path></svg><span>Salvar caderno</span>
-                    </button>
+        <!-- Filtros compactos -->
+        <section id="question-filter-panel" class="card">
+            <div style="display: flex; flex-direction: column; gap: 16px;">
+                <!-- Busca principal -->
+                <div>
+                    <label for="f-busca" style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-secondary);">Buscar por palavra</label>
+                    <input type="search" id="f-busca" placeholder="Ex: diabetes, dor torácica..." autocomplete="off">
+                </div>
+
+                <!-- Status de resolução -->
+                <div>
+                    <label style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-secondary);">Status de resolução</label>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;" role="group" aria-label="Status de resolução">
+                        <button type="button" class="btn" data-status-choice="todas" style="font-size: 13px; padding: 6px 12px;">Todas</button>
+                        <button type="button" class="btn" data-status-choice="ineditas" style="font-size: 13px; padding: 6px 12px;">Não resolvidas</button>
+                        <button type="button" class="btn" data-status-choice="feitas" style="font-size: 13px; padding: 6px 12px;">Já resolvidas</button>
+                        <button type="button" class="btn" data-status-choice="erradas" style="font-size: 13px; padding: 6px 12px;">Errei</button>
+                    </div>
+                </div>
+
+                <!-- Especialidade/Assunto -->
+                <div>
+                    <label for="filter-search-tema" style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-secondary);">Especialidade, assunto ou subassunto</label>
+                    <input type="search" id="filter-search-tema" data-filter-search="tema" placeholder="Busque por especialidade..." autocomplete="off" style="margin-bottom: 8px;">
+                    <div id="filter-list-tema" class="question-option-tree" role="tree" aria-label="Especialidades e assuntos" style="max-height: 200px; overflow-y: auto; border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: 8px;"></div>
+                </div>
+
+                <!-- Filtros avançados (toggle) -->
+                <details>
+                    <summary style="font-size: 14px; color: var(--text-secondary);">Mais filtros</summary>
+                    <div style="margin-top: 12px; display: flex; flex-direction: column; gap: 12px;">
+                        <div>
+                            <label style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-secondary);">Tipo de questão</label>
+                            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+                                <label style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
+                                    <input type="checkbox" name="f-tipo" value="multipla_escolha"> Múltipla escolha
+                                </label>
+                                <label style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
+                                    <input type="checkbox" name="f-tipo" value="certo_errado"> Certo / Errado
+                                </label>
+                                <label style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
+                                    <input type="checkbox" name="f-tipo" value="discursiva"> Discursiva
+                                </label>
+                            </div>
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-secondary);">Status da questão</label>
+                            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+                                <label style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
+                                    <input type="checkbox" data-advanced-select="f-vigencia" data-advanced-value="anuladas" data-advanced-group="vigencia"> Anuladas
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- Resultado e ações -->
+                <div style="display: flex; justify-content: space-between; align-items: center; padding-top: 12px; border-top: 1px solid var(--border-subtle);">
+                    <div>
+                        <span style="font-size: 13px; color: var(--text-secondary);">Resultados:</span>
+                        <strong id="questoes-count" style="font-size: 16px; margin-left: 6px;">—</strong>
+                    </div>
+                    <div style="display: flex; gap: 8px;">
+                        <button type="button" class="btn" onclick="redefinirFiltrosQuestao()" style="font-size: 13px;">Limpar</button>
+                        <button type="button" class="btn btn-primary" onclick="aplicarFiltros(1)" style="font-size: 13px;">Aplicar filtros</button>
+                    </div>
                 </div>
             </div>
-
-            <nav class="question-filter-tabs" role="tablist" aria-label="Categorias de filtros">
-                <button type="button" class="question-filter-tab is-active" data-filter-tab="tema" role="tab" aria-selected="true"><span class="question-tab-check">✓</span><span>Especialidade / Assunto</span></button>
-                <button type="button" class="question-filter-tab" data-filter-tab="instituicao" role="tab" aria-selected="false"><span class="question-tab-check">✓</span><span>Instituição</span></button>
-                <button type="button" class="question-filter-tab" data-filter-tab="ano" role="tab" aria-selected="false"><span class="question-tab-check">✓</span><span>Ano</span></button>
-                <button type="button" class="question-filter-tab" data-filter-tab="regiao" role="tab" aria-selected="false"><span class="question-tab-check">✓</span><span>Região</span></button>
-                <button type="button" class="question-filter-tab" data-filter-tab="finalidade" role="tab" aria-selected="false"><span class="question-tab-check">✓</span><span>Finalidade</span></button>
-                <button type="button" class="question-filter-tab" data-filter-tab="professor" role="tab" aria-selected="false"><span class="question-tab-check">✓</span><span>Professor</span></button>
-                <button type="button" class="question-filter-tab question-filter-tab-advanced" data-filter-tab="avancados" role="tab" aria-selected="false"><span class="question-tab-gear">⚙</span><span>Filtros avançados</span></button>
-            </nav>
-
-            <div class="question-filter-workspace">
-                <section class="question-filter-left" id="question-filter-left" aria-label="Opções de filtro">
-                    <div class="question-filter-group is-active" data-filter-group="tema" role="tabpanel">
-                        <div class="question-list-panel-heading">
-                            <div><h2>Selecione os critérios que deseja incluir</h2><p>Marque uma ou mais opções; as questões serão filtradas pela combinação escolhida.</p></div>
-                            <span class="question-filter-found" id="filter-total-tema">Carregando…</span>
-                        </div>
-                        <div class="question-status-filter">
-                            <span class="question-status-label">Status de resolução</span>
-                            <div class="question-status-options" role="group" aria-label="Status de resolução">
-                                <button type="button" class="question-status-option is-active" data-status-choice="todas">Todas</button>
-                                <button type="button" class="question-status-option" data-status-choice="ineditas">Não resolvidas</button>
-                                <button type="button" class="question-status-option" data-status-choice="feitas">Já resolvidas</button>
-                                <button type="button" class="question-status-option" data-status-choice="erradas">Errei</button>
-                            </div>
-                        </div>
-                        <div class="question-options-toolbar">
-                            <label class="question-options-search">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.5 4.5"></path></svg>
-                                <input type="search" data-filter-search="tema" placeholder="Busque por especialidade, assunto ou subassunto…" autocomplete="off">
-                            </label>
-                            <span class="question-options-hint">Selecione para adicionar</span>
-                        </div>
-                        <div id="filter-list-tema" class="question-option-tree" role="tree" aria-label="Especialidades e assuntos"></div>
-                    </div>
-
-                    <div class="question-filter-group" data-filter-group="instituicao" role="tabpanel" hidden>
-                        <div class="question-list-panel-heading"><div><h2>Instituição / banca</h2><p>Escolha uma ou mais instituições para limitar sua busca.</p></div><span class="question-filter-found" id="filter-total-instituicao">—</span></div>
-                        <div class="question-options-toolbar"><label class="question-options-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.5 4.5"></path></svg><input type="search" data-filter-search="instituicao" placeholder="Busque por uma instituição…" autocomplete="off"></label><span class="question-options-hint">Marque as opções desejadas</span></div>
-                        <div id="filter-list-instituicao" class="question-option-list"></div>
-                        <p class="question-filter-help" data-metadata-help="instituicao">Opções com base nos metadados das questões.</p>
-                    </div>
-                    <div class="question-filter-group" data-filter-group="ano" role="tabpanel" hidden>
-                        <div class="question-list-panel-heading"><div><h2>Ano da prova</h2><p>Selecione os anos que deseja incluir no resultado.</p></div><span class="question-filter-found" id="filter-total-ano">—</span></div>
-                        <div class="question-options-toolbar"><label class="question-options-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.5 4.5"></path></svg><input type="search" data-filter-search="ano" placeholder="Busque por um ano…" autocomplete="off"></label><span class="question-options-hint">Marque as opções desejadas</span></div>
-                        <div id="filter-list-ano" class="question-option-list"></div>
-                        <p class="question-filter-help" data-metadata-help="ano">Opções com base nos metadados das questões.</p>
-                    </div>
-                    <div class="question-filter-group" data-filter-group="regiao" role="tabpanel" hidden>
-                        <div class="question-list-panel-heading"><div><h2>Região</h2><p>Filtre por região, estado ou localidade registrada na prova.</p></div><span class="question-filter-found" id="filter-total-regiao">—</span></div>
-                        <div class="question-options-toolbar"><label class="question-options-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.5 4.5"></path></svg><input type="search" data-filter-search="regiao" placeholder="Busque por região ou estado…" autocomplete="off"></label><span class="question-options-hint">Marque as opções desejadas</span></div>
-                        <div id="filter-list-regiao" class="question-option-list"></div>
-                        <p class="question-filter-help" data-metadata-help="regiao">Opções com base nos metadados das questões.</p>
-                    </div>
-                    <div class="question-filter-group" data-filter-group="finalidade" role="tabpanel" hidden>
-                        <div class="question-list-panel-heading"><div><h2>Finalidade da prova</h2><p>Escolha os tipos de processo seletivo ou finalidade.</p></div><span class="question-filter-found" id="filter-total-finalidade">—</span></div>
-                        <div class="question-options-toolbar"><label class="question-options-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.5 4.5"></path></svg><input type="search" data-filter-search="finalidade" placeholder="Busque por uma finalidade…" autocomplete="off"></label><span class="question-options-hint">Marque as opções desejadas</span></div>
-                        <div id="filter-list-finalidade" class="question-option-list"></div>
-                        <p class="question-filter-help" data-metadata-help="finalidade">Opções com base nos metadados das questões.</p>
-                    </div>
-                    <div class="question-filter-group" data-filter-group="professor" role="tabpanel" hidden>
-                        <div class="question-list-panel-heading"><div><h2>Professor / responsável pela resolução</h2><p>Encontre questões associadas a um responsável pela solução.</p></div><span class="question-filter-found" id="filter-total-professor">—</span></div>
-                        <div class="question-options-toolbar"><label class="question-options-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.5 4.5"></path></svg><input type="search" data-filter-search="professor" placeholder="Busque por um professor…" autocomplete="off"></label><span class="question-options-hint">Marque as opções desejadas</span></div>
-                        <div id="filter-list-professor" class="question-option-list"></div>
-                        <p class="question-filter-help" data-metadata-help="professor">Opções com base nos metadados das questões.</p>
-                    </div>
-
-                    <div class="question-filter-group" data-filter-group="avancados" role="tabpanel" hidden>
-                        <div class="question-list-panel-heading"><div><h2>Filtros avançados</h2><p>Refine a busca por formato, solução e vigência.</p></div><span class="question-filter-found">Personalize</span></div>
-                        <section class="question-advanced-section">
-                            <h3>Tipo de questão</h3>
-                            <div class="question-advanced-checks">
-                                <label><input type="checkbox" name="f-tipo" value="multipla_escolha"><span>Múltipla escolha</span></label>
-                                <label><input type="checkbox" name="f-tipo" value="certo_errado"><span>Certo / Errado</span></label>
-                                <label><input type="checkbox" name="f-tipo" value="discursiva"><span>Discursiva</span></label>
-                            </div>
-                        </section>
-                        <section class="question-advanced-section">
-                            <h3>Solução em texto</h3>
-                            <div class="question-toggle-grid">
-                                <label class="question-toggle-card"><input type="checkbox" data-advanced-select="f-solucao-texto" data-advanced-value="com" data-advanced-group="solucao"><span class="question-toggle-switch"></span><span class="question-toggle-copy"><strong>Com solução em texto</strong><small>Exibir questões com comentário ou resolução.</small></span></label>
-                                <label class="question-toggle-card"><input type="checkbox" data-advanced-select="f-solucao-texto" data-advanced-value="sem" data-advanced-group="solucao"><span class="question-toggle-switch"></span><span class="question-toggle-copy"><strong>Sem solução em texto</strong><small>Encontrar questões sem comentário registrado.</small></span></label>
-                            </div>
-                        </section>
-                        <section class="question-advanced-section">
-                            <h3>Solução em vídeo</h3>
-                            <div class="question-toggle-grid">
-                                <label class="question-toggle-card"><input type="checkbox" data-advanced-select="f-video" data-advanced-value="com" data-advanced-group="video"><span class="question-toggle-switch"></span><span class="question-toggle-copy"><strong>Com solução por vídeo</strong><small>Incluir questões com vídeo disponível.</small></span></label>
-                                <label class="question-toggle-card"><input type="checkbox" data-advanced-select="f-video" data-advanced-value="sem" data-advanced-group="video"><span class="question-toggle-switch"></span><span class="question-toggle-copy"><strong>Sem solução por vídeo</strong><small>Incluir questões sem vídeo disponível.</small></span></label>
-                            </div>
-                        </section>
-                        <section class="question-advanced-section">
-                            <h3>Vigência da questão</h3>
-                            <div class="question-toggle-grid">
-                                <label class="question-toggle-card"><input type="checkbox" data-advanced-select="f-vigencia" data-advanced-value="validas" data-advanced-group="vigencia"><span class="question-toggle-switch"></span><span class="question-toggle-copy"><strong>Gabarito válido</strong><small>Somente questões com gabarito de A a E.</small></span></label>
-                                <label class="question-toggle-card"><input type="checkbox" data-advanced-select="f-vigencia" data-advanced-value="anuladas" data-advanced-group="vigencia"><span class="question-toggle-switch"></span><span class="question-toggle-copy"><strong>Questões anuladas</strong><small>Sem gabarito de A a E.</small></span></label>
-                                <label class="question-toggle-card"><input type="checkbox" data-advanced-select="f-vigencia" data-advanced-value="desatualizadas" data-advanced-group="vigencia"><span class="question-toggle-switch"></span><span class="question-toggle-copy"><strong>Questões desatualizadas</strong><small>Quando a base identifica essa condição.</small></span></label>
-                            </div>
-                        </section>
-                        <p class="question-filter-help" id="advanced-filter-help">Alguns critérios dependem dos metadados disponíveis em cada questão.</p>
-                    </div>
-                </section>
-
-                <aside class="question-filter-summary" aria-live="polite">
-                    <div class="question-summary-result">
-                        <span>RESULTADO DA BUSCA</span>
-                        <div class="question-summary-total"><strong id="questoes-count">—</strong><span>questões encontradas</span></div>
-                    </div>
-                    <div class="question-summary-heading">
-                        <div><span class="question-filter-label">SUA SELEÇÃO</span><h2>Incluir questões</h2></div>
-                        <button type="button" class="question-summary-edit" id="question-summary-edit" aria-label="Ativar edição dos critérios" aria-pressed="false" title="Destacar critérios selecionados">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 5 5 5"></path><path d="m4 20 4.5-1 11-11a2.1 2.1 0 0 0-3-3l-11 11z"></path></svg>
-                        </button>
-                    </div>
-                    <div id="question-filter-summary-chips" class="question-filter-chips"><span class="question-summary-empty">Ajuste os filtros para personalizar o resultado.</span></div>
-                    <div class="question-summary-footnote"><span class="question-summary-footnote-dot"></span><span>Remova qualquer critério clicando no × da etiqueta.</span></div>
-                    <div class="question-summary-bottom"><span>Os resultados são atualizados conforme sua seleção.</span></div>
-                </aside>
-            </div>
-
-            <div class="question-filter-source-fields" aria-hidden="true">
-                <select id="f-status" class="question-filter-source"><option value="todas">Todas</option><option value="ineditas">Não resolvidas</option><option value="feitas">Já resolvidas</option><option value="erradas">Questões que errei</option></select>
-                <select id="f-mat" multiple class="question-filter-source"></select>
-                <select id="f-ass" multiple class="question-filter-source"></select>
-                <select id="f-sub" multiple class="question-filter-source"></select>
-                <select id="f-inst" multiple class="question-filter-source"></select>
-                <select id="f-ano" multiple class="question-filter-source"></select>
-                <select id="f-regiao" multiple class="question-filter-source"></select>
-                <select id="f-finalidade" multiple class="question-filter-source"></select>
-                <select id="f-professor" multiple class="question-filter-source"></select>
-                <select id="f-solucao-texto" class="question-filter-source"><option value="">Todas</option><option value="com">Com solução em texto</option><option value="sem">Sem solução em texto</option></select>
-                <select id="f-video" class="question-filter-source"><option value="">Todas</option><option value="com">Com solução por vídeo</option><option value="sem">Sem solução por vídeo</option></select>
-                <select id="f-vigencia" class="question-filter-source"><option value="">Todas</option><option value="validas">Gabarito válido</option><option value="anuladas">Questões anuladas</option><option value="desatualizadas">Questões desatualizadas</option></select>
-            </div>
-
-            <details class="question-recent-filter-details">
-                <summary><span>Filtros recentes</span><small>Selecione para repetir uma busca anterior</small></summary>
-                <section class="question-recent-filters">
-                    <div class="question-recent-filter-list" id="historico-container"></div>
-                    <div class="question-recent-filter-list" id="historico-container-mobile"></div>
-                </section>
-            </details>
         </section>
 
-        <div id="aviso-aleatorio" class="question-random-note hidden"><strong>Explore o banco inteiro.</strong> Selecione filtros acima para personalizar sua próxima sessão.</div>
-        <footer class="question-filter-actionbar" aria-label="Ações dos filtros">
-            <button type="button" class="question-action-reset" onclick="redefinirFiltrosQuestao()"><span aria-hidden="true">↶</span> Redefinir filtros</button>
-            <div class="question-filter-actions">
-                <button type="button" class="question-action-create" onclick="abrirModalLista()">Criar lista</button>
-                <button type="button" class="question-action-create" onclick="abrirModalSimulado()">Criar simulado</button>
-                <button type="button" class="question-action-primary question-action-see" onclick="aplicarFiltros(1)">Ver questões <span aria-hidden="true">→</span></button>
-            </div>
-        </footer>
-        <section id="modal-lista" class="question-list-inline hidden" aria-labelledby="question-list-inline-title">
-            <div class="question-list-inline-heading">
-                <div><span class="resp-eyebrow">Nova coleção</span><h2 id="question-list-inline-title">Criar lista de questões</h2><p>A lista será montada com as questões que correspondem aos filtros atuais.</p></div>
-                <button type="button" class="resp-icon-button" onclick="fecharModalLista()" aria-label="Cancelar criação da lista" title="Fechar">×</button>
-            </div>
-            <label class="question-filter-field question-list-inline-name"><span class="question-filter-label">Nome da lista</span><input id="nome-lista" maxlength="100" placeholder="Ex.: Revisão de pediatria" autocomplete="off"></label>
-            <div class="question-list-inline-footer"><span class="question-list-inline-help">Você poderá encontrar e gerenciar a lista em Listas e Simulados.</span><div class="question-list-inline-actions"><button type="button" class="question-action-secondary" onclick="fecharModalLista()">Cancelar</button><button type="button" class="question-action-primary" id="btn-criar-lista" onclick="salvarListaAtual()">Salvar lista</button></div></div>
-        </section>
+        <!-- Chips de filtros ativos -->
+        <div id="question-filter-summary-chips" style="display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0;"></div>
+
+        <!-- Lista de questões -->
         <div id="questoes-container"></div>
-        <div id="paginacao-container" class="flex flex-wrap justify-center gap-2 mt-6 mb-8"></div>
-    </div>
+        <div id="paginacao-container" style="display: flex; justify-content: center; gap: 8px; margin: 32px 0;"></div>
+    </main>
 
-    <!-- Modal Caderno -->
-    <div id="modal-caderno" class="fixed inset-0 w-full h-full bg-gray-900/80 z-[999] hidden items-center justify-center p-4">
-        <div class="bg-white rounded-3xl w-full max-w-md p-8 shadow-2xl animate-fade-in-up">
-            <h3 class="text-2xl font-black text-gray-900 mb-2">Criar Caderno</h3>
-            <p class="text-sm text-gray-500 mb-6">Salve os filtros atuais em um caderno definitivo e fixo para revisar depois.</p>
-            
-            <input type="text" id="nome-caderno" placeholder="Nome do Caderno (Ex: Erros de Cardio)" class="w-full p-4 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-yellow-400 mb-3 font-medium text-gray-800 shadow-inner">
-            <input type="number" id="qtd-caderno" placeholder="Quantidade de Questões (Ex: 30)" class="w-full p-4 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-yellow-400 mb-6 font-medium text-gray-800 shadow-inner">
-            
-            <div class="flex gap-3">
-                <button onclick="fecharModalCaderno()" class="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-4 rounded-xl transition">Cancelar</button>
-                <button id="btn-salvar-caderno" onclick="salvarCaderno()" class="flex-1 bg-yellow-400 hover:bg-yellow-500 text-yellow-900 font-black py-4 rounded-xl transition shadow-md">Criar Caderno</button>
+    <!-- Modal Criar Lista -->
+    <div id="modal-lista" class="hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px;">
+        <div class="card" style="max-width: 500px; width: 100%;">
+            <h3 style="margin-bottom: 16px;">Criar lista de questões</h3>
+            <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px;">A lista será montada com as questões que correspondem aos filtros atuais.</p>
+            <label style="display: block; margin-bottom: 16px;">
+                <span style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px;">Nome da lista</span>
+                <input id="nome-lista" maxlength="100" placeholder="Ex.: Revisão de pediatria" autocomplete="off">
+            </label>
+            <div style="display: flex; gap: 8px; justify-content: flex-end;">
+                <button type="button" class="btn" onclick="fecharModalLista()">Cancelar</button>
+                <button type="button" class="btn btn-primary" id="btn-criar-lista" onclick="salvarListaAtual()">Salvar lista</button>
             </div>
         </div>
     </div>
 
-
-    <div id="modal-simulado" class="resp-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-simulado-title"><div class="resp-modal-card"><div class="resp-modal-heading"><div><span class="resp-eyebrow">Prova personalizada</span><h3 id="modal-simulado-title">Criar novo simulado</h3></div><button type="button" class="resp-icon-button" onclick="fecharModalSimulado()" aria-label="Fechar">×</button></div><label class="question-filter-field"><span class="question-filter-label">Nome do simulado</span><input id="nome-simulado" maxlength="100" placeholder="Ex.: ENARE 2026"></label><div class="question-filter-advanced-grid"><label class="question-filter-field"><span class="question-filter-label">Horas</span><input id="tempo-simulado-h" type="number" min="0" max="24" value="3"></label><label class="question-filter-field"><span class="question-filter-label">Minutos</span><input id="tempo-simulado-m" type="number" min="0" max="59" value="45"></label></div><label class="question-filter-field"><span class="question-filter-label">Quantidade de questões</span><input id="qtd-simulado" type="number" min="1" max="1000" value="100"></label><p class="question-filter-help">O simulado usa os filtros atuais e salva a duração em minutos.</p><div class="resp-modal-actions"><button class="question-action-secondary" onclick="fecharModalSimulado()">Cancelar</button><button class="question-action-primary" id="btn-criar-simulado" onclick="salvarSimuladoAtual()">Criar simulado</button></div></div></div>
-
-    <script src="/static/app.js?v=20261017-12"></script>
-    <script>
-        document.addEventListener("DOMContentLoaded", () => {
-            if(localStorage.getItem('hideTemas') === 'true') {
-                document.getElementById('toggle-temas').checked = true;
-                document.body.classList.add('hide-temas');
-                const switchTrack = document.querySelector('.question-switch-track'); if(switchTrack) switchTrack.style.backgroundColor = '#25b977';
-            }
-        });
-    </script>
+    <script src="/static/app.js?v=2"></script>
 </body>
 </html>

@@ -37,6 +37,9 @@ jobs:
       - name: Gerar base e páginas
         run: npm run build
 
+      - name: Gerar fachada Pages
+        run: npm run build:pages-site
+
       - name: Validar sintaxe
         run: npm run check
 

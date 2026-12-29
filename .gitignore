@@ -1,6 +1,7 @@
 # Dependências e artefatos de build
 node_modules/
 dist/
+pages-dist/
 data/
 .wrangler/
 .dev.vars

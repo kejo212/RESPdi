@@ -20,8 +20,7 @@ run_worker_first = ["/google*.html"]
 [[d1_databases]]
 binding = "DB"
 database_name = "respdi-db"
-database_id = "00000000-0000-0000-0000-000000000000"
-
+database_id = "c4667d9a-dade-4298-8003-1cdf5e448582"
 [vars]
 FIREBASE_URL = "https://respdi-1b63d-default-rtdb.firebaseio.com"
 CODIGO_CADASTRO_PADRAO = "78467812836"
