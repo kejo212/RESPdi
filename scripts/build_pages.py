@@ -86,6 +86,7 @@ PAGES = [
     ("perfil.html", "perfil.html", "/perfil"),
     ("listas.html", "listas.html", "/listas"),
     ("materiais.html", "materiais.html", "/materiais"),
+    ("admin.html", "admin.html", "/admin"),
 ]
 
 

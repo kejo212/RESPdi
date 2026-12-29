@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RESPdi - Admin</title>
+    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <link rel="stylesheet" href="/static/notion-theme.css?v=1">
+</head>
+<body>
+    
+    {% include 'sidebar.html' %}
+
+    <main style="max-width: 1200px; margin: 0 auto; padding: 24px;">
+        <header style="margin-bottom: 24px;">
+            <h1>Painel Administrativo</h1>
+            <p class="meta">Gerencie usuários, aprovações e configurações do sistema</p>
+        </header>
+
+        <!-- Configurações Globais -->
+        <section class="card" style="margin-bottom: 24px;">
+            <h2 style="font-size: 18px; margin-bottom: 16px;">Configurações Globais</h2>
+            
+            <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px; background: var(--callout-yellow); border-radius: var(--radius-md); margin-bottom: 16px;">
+                <div>
+                    <p style="font-weight: 600; margin: 0 0 4px;">Ocultar Questões Incompletas</p>
+                    <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">Remove questões sem gabarito ou resolução em texto.</p>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer">
+                    <input type="checkbox" id="toggle-ocultar-incompletas" class="sr-only peer" onchange="salvarConfigGlobal()">
+                    <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                </label>
+            </div>
+
+            <div style="padding: 12px; background: var(--bg-secondary); border-radius: var(--radius-md);">
+                <label for="senha-admin-codigo" style="display: block; font-weight: 600; margin-bottom: 8px;">Senha do administrador</label>
+                <input id="senha-admin-codigo" type="password" autocomplete="current-password" placeholder="Confirme sua senha" style="margin-bottom: 12px;">
+                
+                <label for="codigo-cadastro-admin" style="display: block; font-weight: 600; margin-bottom: 8px;">Código de aprovação automática</label>
+                <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 8px;">Quem informar este código no cadastro será aprovado automaticamente.</p>
+                
+                <div style="display: flex; gap: 8px;">
+                    <input id="codigo-cadastro-admin" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="20" placeholder="Código numérico" style="flex: 1;">
+                    <button id="btn-consultar-codigo-cadastro" type="button" onclick="carregarCodigoCadastro()" class="btn" style="font-size: 13px;">Consultar</button>
+                    <button id="btn-salvar-codigo-cadastro" type="button" onclick="salvarCodigoCadastro()" class="btn btn-primary" style="font-size: 13px;">Salvar</button>
+                </div>
+                <p id="status-codigo-cadastro" style="font-size: 12px; color: var(--text-secondary); margin-top: 8px;" aria-live="polite">Informe sua senha para consultar ou alterar o código.</p>
+            </div>
+        </section>
+
+        <!-- Aprovações e Usuários -->
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 24px;">
+            <section class="card">
+                <h2 style="font-size: 18px; margin-bottom: 16px;">Aprovações Pendentes</h2>
+                <div id="lista-pendentes" style="max-height: 300px; overflow-y: auto;">
+                    <p style="color: var(--text-secondary); font-size: 13px;">Carregando...</p>
+                </div>
+                
+                <h2 style="font-size: 18px; margin: 24px 0 16px;">Usuários Ativos</h2>
+                <div id="lista-ativos" style="max-height: 300px; overflow-y: auto;">
+                    <p style="color: var(--text-secondary); font-size: 13px;">Carregando...</p>
+                </div>
+            </section>
+
+            <section class="card">
+                <h2 style="font-size: 18px; margin-bottom: 16px;">Reportes de Erros</h2>
+                <div id="lista-reportes" style="max-height: 600px; overflow-y: auto;">
+                    <p style="color: var(--text-secondary); font-size: 13px;">Carregando...</p>
+                </div>
+            </section>
+        </div>
+
+        <!-- Tabela de Usuários -->
+        <section class="card">
+            <h2 style="font-size: 18px; margin-bottom: 16px;">Desempenho dos Alunos</h2>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Usuário</th>
+                            <th>Status</th>
+                            <th>Questões Resolvidas</th>
+                            <th>Último Acesso</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabela-usuarios-body">
+                        <tr>
+                            <td colspan="4" style="text-align: center; color: var(--text-secondary);">Carregando...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <script src="/static/app.js?v=3"></script>
+    <script>
+        // Verificar se é admin
+        document.addEventListener('DOMContentLoaded', () => {
+            if (currentUser !== 'davi') {
+                alert('Acesso negado. Esta página é apenas para administradores.');
+                window.location.href = '/dashboard';
+                return;
+            }
+            
+            carregarConfigGlobal();
+            carregarPainelAdmin();
+            carregarLogsServidor();
+            setInterval(carregarLogsServidor, 3000);
+        });
+    </script>
+</body>
+</html>

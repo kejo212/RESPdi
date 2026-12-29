@@ -2,177 +2,90 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RESPdi - Início</title>
     <link rel="icon" type="image/png" href="/static/favicon.png">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="/static/theme.css?v=20261017-18">
-    
-    <style>
-        .animate-fade-in-up { animation: fadeInUp 0.6s ease-out forwards; }
-        @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-        .terminal-scroll::-webkit-scrollbar { width: 6px; }
-        .terminal-scroll::-webkit-scrollbar-track { background: #111827; }
-        .terminal-scroll::-webkit-scrollbar-thumb { background: #4B5563; border-radius: 4px; }
-    </style>
+    <link rel="stylesheet" href="/static/notion-theme.css?v=1">
 </head>
-<body class="page-dashboard bg-gray-50 font-sans text-gray-800 pb-24 md:pb-10 overflow-x-hidden w-full">
+<body>
     
     {% include 'sidebar.html' %}
-    
-    <div class="px-4 pt-6 md:pl-32 md:pt-10 md:pr-10 max-w-6xl mx-auto animate-fade-in-up w-full">
-        
-        <h1 class="text-3xl md:text-4xl font-black text-gray-900 mb-2">Visão Geral</h1>
-        <p class="text-gray-500 mb-8 text-sm md:text-base">Acompanhe seu desempenho e acesse seus materiais.</p>
-        
-        <!-- Estatísticas Globais -->
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6 mb-8 w-full dashboard-stats">
-            <div class="bg-white p-5 md:p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center">
-                <p class="text-[10px] md:text-xs font-bold text-gray-400 uppercase tracking-wider">Total Resolvido</p>
-                <p class="text-3xl md:text-4xl font-black mt-2 text-gray-800" id="stat-total">0</p>
+
+    <main style="max-width: 900px; margin: 0 auto; padding: 24px;">
+        <header style="margin-bottom: 24px;">
+            <h1>Início</h1>
+            <p class="meta">Acompanhe seu desempenho e continue estudando</p>
+        </header>
+
+        <!-- Estatísticas -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px;">
+            <div class="card" style="text-align: center;">
+                <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 8px;">Total Resolvido</p>
+                <p style="font-size: 32px; font-weight: 700; margin: 0;" id="stat-total">0</p>
             </div>
-            <div class="bg-white p-5 md:p-6 rounded-2xl shadow-sm border border-green-100 flex flex-col items-center">
-                <p class="text-[10px] md:text-xs font-bold text-green-500 uppercase tracking-wider">Acertos</p>
-                <p class="text-3xl md:text-4xl font-black mt-2 text-green-600" id="stat-acertos">0</p>
+            <div class="card" style="text-align: center;">
+                <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 8px;">Acertos</p>
+                <p style="font-size: 32px; font-weight: 700; margin: 0; color: var(--color-green);" id="stat-acertos">0</p>
             </div>
-            <div class="bg-white p-5 md:p-6 rounded-2xl shadow-sm border border-red-100 flex flex-col items-center">
-                <p class="text-[10px] md:text-xs font-bold text-red-500 uppercase tracking-wider">Erros</p>
-                <p class="text-3xl md:text-4xl font-black mt-2 text-red-600" id="stat-erros">0</p>
+            <div class="card" style="text-align: center;">
+                <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 8px;">Erros</p>
+                <p style="font-size: 32px; font-weight: 700; margin: 0; color: var(--color-red);" id="stat-erros">0</p>
             </div>
-            <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center relative overflow-hidden">
-                <p class="text-[10px] md:text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">Taxa de Acerto</p>
-                <div class="relative w-28 h-14 md:w-32 md:h-16">
-                    <svg viewBox="0 0 100 50" class="w-full h-full overflow-visible">
-                        <path d="M 10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#F3F4F6" stroke-width="12" stroke-linecap="round"></path>
-                        <path id="gauge-arc" d="M 10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#10B981" stroke-width="12" stroke-linecap="round" stroke-dasharray="125.6" stroke-dashoffset="125.6" class="transition-all duration-1000 ease-out"></path>
-                    </svg>
-                    <div class="absolute bottom-0 left-0 w-full text-center">
-                        <span id="stat-taxa" class="text-xl md:text-2xl font-black text-gray-800">0%</span>
-                    </div>
-                </div>
+            <div class="card" style="text-align: center;">
+                <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 8px;">Taxa de Acerto</p>
+                <p style="font-size: 32px; font-weight: 700; margin: 0;" id="stat-taxa">0%</p>
             </div>
         </div>
 
-        <style>
-.resp-agenda-panel{margin:4px 0 26px}.resp-agenda-form{display:grid;grid-template-columns:minmax(0,1fr) 180px auto;gap:12px;align-items:end;margin-bottom:10px}.resp-agenda-form input{min-height:42px;border:1px solid #e0e9eb;border-radius:10px;padding:10px 12px;background:#fbfdfd;color:#3b5158;font-size:12px}.resp-activity-item .is-complete strong{text-decoration:line-through;color:#94a2a7}.resp-activity-item input[type=checkbox]{accent-color:var(--resp-teal)}
-@media(max-width:767px){.resp-agenda-form{grid-template-columns:minmax(0,1fr)}.resp-agenda-form button{width:100%}}
-</style>
-<div class="resp-panel resp-agenda-panel">
-  <div class="resp-section-heading"><div><h2>Planejamento de estudos</h2><p>Organize tarefas pessoais de revisão; elas ficam salvas na sua conta.</p></div><span class="resp-eyebrow" id="agenda-data-atual"></span></div>
-  <form id="agenda-form" class="resp-agenda-form" onsubmit="adicionarTarefaAgenda(event)">
-    <label class="question-filter-field"><span class="question-filter-label">Tarefa</span><input id="agenda-tarefa" maxlength="140" placeholder="Ex.: Revisar anemia megaloblástica" required></label>
-    <label class="question-filter-field"><span class="question-filter-label">Data</span><input id="agenda-data" type="date" required></label>
-    <button type="submit" class="question-action-primary">Adicionar tarefa +</button>
-  </form>
-  <div id="agenda-list" class="resp-activity-list"></div>
-</div>
-<section class="resp-panel dashboard-library-shortcut">
-            <div class="dashboard-library-mark" aria-hidden="true">▧</div>
-            <div class="dashboard-library-copy">
-                <span class="resp-eyebrow">Biblioteca integrada</span>
-                <h2>Materiais de estudo</h2>
-                <p>Pesquise arquivos e navegue pela biblioteca compartilhada no Google Drive, sem depender apenas da visualização incorporada.</p>
-            </div>
-            <a href="/materiais" class="question-action-primary">Explorar biblioteca <span aria-hidden="true">→</span></a>
+        <!-- Atalhos Rápidos -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin-bottom: 24px;">
+            <a href="/questoes" class="card" style="text-decoration: none; color: inherit; display: block;">
+                <h3 style="font-size: 16px; margin: 0 0 8px;">📝 Praticar Questões</h3>
+                <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">Acesse o banco de questões e filtre por especialidade</p>
+            </a>
+            <a href="/colecoes" class="card" style="text-decoration: none; color: inherit; display: block;">
+                <h3 style="font-size: 16px; margin: 0 0 8px;">📚 Minhas Coleções</h3>
+                <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">Listas, simulados, cadernos e favoritos</p>
+            </a>
+            <a href="/materiais" class="card" style="text-decoration: none; color: inherit; display: block;">
+                <h3 style="font-size: 16px; margin: 0 0 8px;">📁 Materiais</h3>
+                <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">Biblioteca de arquivos e recursos</p>
+            </a>
+        </div>
+
+        <!-- Planejamento de Estudos -->
+        <section class="card">
+            <h2 style="font-size: 18px; margin-bottom: 16px;">Planejamento de Estudos</h2>
+            <form id="agenda-form" onsubmit="adicionarTarefaAgenda(event)" style="display: grid; grid-template-columns: 1fr 180px auto; gap: 12px; align-items: end; margin-bottom: 16px;">
+                <label>
+                    <span style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-secondary);">Tarefa</span>
+                    <input id="agenda-tarefa" maxlength="140" placeholder="Ex.: Revisar anemia megaloblástica" required>
+                </label>
+                <label>
+                    <span style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-secondary);">Data</span>
+                    <input id="agenda-data" type="date" required>
+                </label>
+                <button type="submit" class="btn btn-primary" style="font-size: 13px;">Adicionar</button>
+            </form>
+            <div id="agenda-list"></div>
         </section>
 
-        <button onclick="window.location.href='/questoes'" class="bg-green-600 text-white px-6 md:px-8 py-4 rounded-xl font-bold text-base md:text-lg hover:bg-green-700 hover:shadow-lg transition-all duration-300 w-full md:w-auto flex items-center justify-center gap-2 mb-10 shadow-sm">
-            Iniciar Simulado <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
-        </button>
-
-        <!-- ========================================== -->
-        <!-- MÓDULO ADMIN AVANÇADO (Aparece para o Davi) -->
-        <!-- ========================================== -->
-        <div id="admin-panel" class="hidden space-y-6 md:space-y-8 border-t border-gray-200 pt-8 md:pt-10 w-full">
-            <h1 class="text-2xl md:text-3xl font-black text-gray-900 mb-2 flex items-center gap-3">
-                <svg class="w-6 h-6 md:w-8 md:h-8 text-blue-600" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M2.166 4.999A11.954 11.954 0 0010 1.944 11.954 11.954 0 0017.834 5c.11.65.166 1.32.166 2.001 0 5.225-3.34 9.67-8 11.317C5.34 16.67 2 12.225 2 7c0-.682.057-1.35.166-2.001zm11.541 3.708a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"></path></svg>
-                Centro de Comando (Admin)
-            </h1>
-            
-            <!-- NOVO: Configurações Globais do Sistema -->
-            <div class="bg-white p-5 md:p-6 rounded-2xl shadow-sm border border-yellow-300 w-full">
-                <h2 class="text-lg md:text-xl font-bold text-yellow-800 mb-4 flex items-center gap-2">
-                    <svg class="w-5 h-5 text-yellow-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd"></path></svg>
-                    Configurações Globais
-                </h2>
-                <div class="flex items-center justify-between bg-yellow-50 p-4 rounded-xl border border-yellow-200">
-                    <div>
-                        <p class="font-bold text-gray-900">Ocultar Questões Incompletas</p>
-                        <p class="text-xs md:text-sm text-gray-600">Remove de todo o sistema as questões sem gabarito ou sem resolução em texto.</p>
-                    </div>
-                    <label class="relative inline-flex items-center cursor-pointer ml-4">
-                        <input type="checkbox" id="toggle-ocultar-incompletas" class="sr-only peer" onchange="salvarConfigGlobal()">
-                        <div class="w-14 h-7 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-6 after:w-6 after:transition-all peer-checked:bg-yellow-500"></div>
-                    </label>
-                </div>
-                <div class="mt-4 rounded-xl border border-gray-200 bg-gray-50 p-4">
-                    <label for="senha-admin-codigo" class="block font-bold text-gray-900">Senha do administrador</label>
-                    <input id="senha-admin-codigo" type="password" autocomplete="current-password" class="mt-2 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 outline-none focus:border-yellow-500 focus:ring-2 focus:ring-yellow-100" placeholder="Confirme sua senha para gerenciar o código">
-                    <label for="codigo-cadastro-admin" class="mt-4 block font-bold text-gray-900">Código numérico para aprovação automática</label>
-                    <p class="mt-1 text-xs md:text-sm text-gray-600">Quem informar este código no cadastro será aprovado sem precisar aguardar a fila de aprovação.</p>
-                    <div class="mt-3 flex flex-col sm:flex-row gap-3">
-                        <input id="codigo-cadastro-admin" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="20" autocomplete="off" class="w-full min-w-0 flex-1 rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm font-bold text-gray-900 outline-none focus:border-yellow-500 focus:ring-2 focus:ring-yellow-100" placeholder="Código numérico">
-                        <button id="btn-consultar-codigo-cadastro" type="button" onclick="carregarCodigoCadastro()" class="rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm font-bold text-gray-800 hover:bg-gray-100">Consultar código</button>
-                        <button id="btn-salvar-codigo-cadastro" type="button" onclick="salvarCodigoCadastro()" class="rounded-xl bg-gray-900 px-5 py-3 text-sm font-bold text-white hover:bg-gray-700">Salvar código</button>
-                    </div>
-                    <p id="status-codigo-cadastro" class="mt-2 text-xs text-gray-500" aria-live="polite">Informe sua senha para consultar ou alterar o código.</p>
-                </div>
-            </div>
-
-            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
-                <!-- Aprovações e Ativos -->
-                <div class="bg-white p-5 md:p-6 rounded-2xl shadow-sm border border-gray-200">
-                    <h2 class="text-lg md:text-xl font-bold text-gray-800 mb-4 flex justify-between items-center">
-                        Aprovações <span class="bg-blue-100 text-blue-700 text-[10px] md:text-xs px-2 py-1 rounded-full font-bold" id="contador-pendentes">0 na fila</span>
-                    </h2>
-                    <div id="lista-pendentes" class="space-y-3 max-h-40 overflow-y-auto pr-1 mb-6"></div>
-                    <h2 class="text-lg md:text-xl font-bold text-gray-800 mb-4 border-t pt-4">Status Rápido</h2>
-                    <div id="lista-ativos" class="space-y-3 max-h-48 overflow-y-auto pr-1"></div>
-                </div>
-
-                <!-- Reclamações -->
-                <div class="bg-white p-5 md:p-6 rounded-2xl shadow-sm border border-red-100">
-                    <h2 class="text-lg md:text-xl font-bold text-red-800 mb-4 flex items-center gap-2">
-                        <svg class="w-5 h-5 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg> Reporte de Erros
-                    </h2>
-                    <div id="lista-reportes" class="space-y-3 max-h-96 overflow-y-auto pr-1"></div>
-                </div>
-
-                <!-- Console de Logs -->
-                <div class="bg-gray-900 p-5 md:p-6 rounded-2xl shadow-sm border border-gray-800 flex flex-col h-80 lg:h-auto">
-                    <h2 class="text-lg md:text-xl font-bold text-white mb-3 flex items-center gap-2">
-                        <svg class="w-4 h-4 md:w-5 md:h-5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg> Terminal / Logs
-                    </h2>
-                    <div id="server-logs" class="bg-black text-green-400 font-mono text-[10px] md:text-xs p-3 md:p-4 rounded-xl flex-1 overflow-y-auto terminal-scroll leading-relaxed"></div>
-                </div>
-            </div>
-
-            <!-- Tabela Detalhada de Usuários -->
-            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 mt-6 w-full overflow-hidden">
-                <div class="p-5 md:p-6 bg-gray-50 border-b border-gray-200">
-                    <h2 class="text-lg md:text-xl font-bold text-gray-800 flex items-center gap-2">
-                        <svg class="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg> Tabela de Desempenho dos Alunos
-                    </h2>
-                </div>
-                <div class="overflow-x-auto">
-                    <table class="w-full text-left border-collapse">
-                        <thead>
-                            <tr class="bg-white text-gray-500 text-xs uppercase tracking-wider border-b border-gray-100">
-                                <th class="p-4 font-bold">Usuário</th>
-                                <th class="p-4 font-bold text-center">Status</th>
-                                <th class="p-4 font-bold text-center">Questões Resolvidas</th>
-                                <th class="p-4 font-bold text-right">Último Acesso</th>
-                            </tr>
-                        </thead>
-                        <tbody id="tabela-usuarios-body" class="divide-y divide-gray-100"></tbody>
-                    </table>
-                </div>
-            </div>
-
+        <!-- Admin Link (apenas para davi) -->
+        <div id="admin-link" class="hidden" style="margin-top: 24px; text-align: center;">
+            <a href="/admin" class="btn" style="font-size: 13px;">
+                ⚙️ Painel Administrativo
+            </a>
         </div>
-    </div>
+    </main>
 
-    <!-- Modifiquei a versão para que o navegador recarregue tudo novo -->
-    <script src="/static/app.js?v=20261017-12"></script>
+    <script src="/static/app.js?v=3"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // Mostrar link admin apenas para davi
+            if (currentUser === 'davi') {
+                document.getElementById('admin-link').classList.remove('hidden');
+            }
+        });
+    </script>
 </body>
 </html>
