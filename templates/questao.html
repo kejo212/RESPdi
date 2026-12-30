@@ -38,10 +38,12 @@
     </style>
 </head>
 <body class="page-questao-shared">
+    {% include 'sidebar.html' %}
 
     <main class="page">
         <div class="page-inner wide">
             <header class="questao-shared-header">
+                <button type="button" class="btn btn-sm" onclick="window.location.href='/dashboard'"><img class="icon icon-inline" src="/static/icons/icon-arrow-left.svg" alt=""> Início</button>
                 <div class="quiz-contador">Questão compartilhada</div>
             </header>
 
