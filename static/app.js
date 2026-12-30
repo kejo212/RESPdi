@@ -1138,6 +1138,11 @@ function inicializarQuestaoCompartilhada() {
     console.log('[DEBUG questao] currentUser global:', currentUser, '| localStorage:', userFromStorage);
     const isLoggedIn = (currentUser && currentUser !== 'visitante') || (userFromStorage && userFromStorage !== 'visitante');
     console.log('[DEBUG questao] isLoggedIn:', isLoggedIn);
+    // Indicador visual para debug mobile (remove depois)
+    const debugEl = document.createElement('div');
+    debugEl.style.cssText = 'position:fixed;bottom:10px;right:10px;background:rgba(0,0,0,0.8);color:#0f0;padding:8px 12px;font:12px monospace;z-index:9999;border-radius:4px;';
+    debugEl.textContent = `currentUser: ${currentUser} | localStorage: ${userFromStorage} | isLoggedIn: ${isLoggedIn}`;
+    document.body.appendChild(debugEl);
 
     if (!isLoggedIn) {
         if (loginEl) loginEl.hidden = false;
