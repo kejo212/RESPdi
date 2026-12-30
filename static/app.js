@@ -1135,7 +1135,9 @@ function inicializarQuestaoCompartilhada() {
     // Verifica se está logado: usa variável global currentUser + fallback direto no localStorage
     // (o currentUser é setado no topo do script, mas leitura direta garante estado atual)
     const userFromStorage = localStorage.getItem('currentUser');
+    console.log('[DEBUG questao] currentUser global:', currentUser, '| localStorage:', userFromStorage);
     const isLoggedIn = (currentUser && currentUser !== 'visitante') || (userFromStorage && userFromStorage !== 'visitante');
+    console.log('[DEBUG questao] isLoggedIn:', isLoggedIn);
 
     if (!isLoggedIn) {
         if (loginEl) loginEl.hidden = false;
