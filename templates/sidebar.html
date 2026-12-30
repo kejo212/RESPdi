@@ -25,6 +25,10 @@
       <img class="icon" src="/static/icons/icon-chart.svg" alt="">
       <span>Desempenho</span>
     </a>
+    <a href="/flashcards" class="sidebar-link {% if request.path == '/flashcards' %}active{% endif %}">
+      <img class="icon" src="/static/icons/icon-notebook.svg" alt="">
+      <span>Flashcards</span>
+    </a>
     <a href="/perfil" class="sidebar-link {% if request.path == '/perfil' %}active{% endif %}">
       <img class="icon" src="/static/icons/icon-user.svg" alt="">
       <span>Perfil</span>

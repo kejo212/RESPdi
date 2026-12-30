@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RESPdi — Flashcards</title>
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://respdi-pages.pages.dev/flashcards">
+    <meta property="og:title" content="RESPdi — Flashcards">
+    <meta property="og:description" content="Estude com flashcards usando repetição espaçada (estilo Anki). Importe seus cards e acompanhe o progresso.">
+    <meta property="og:image" content="https://respdi-pages.pages.dev/static/home/hero-study.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:site_name" content="RESPdi">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="RESPdi — Flashcards">
+    <meta name="twitter:description" content="Estude com flashcards usando repetição espaçada (estilo Anki). Importe seus cards e acompanhe o progresso.">
+    <meta name="twitter:image" content="https://respdi-pages.pages.dev/static/home/hero-study.jpg">
+    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <link rel="stylesheet" href="/static/notion-theme.css?v=20261229-32">
+</head>
+<body class="page-flashcards">
+    {% include 'sidebar.html' %}
+
+    <main class="page">
+        <div class="page-inner">
+            <header class="page-header">
+                <h1>Flashcards</h1>
+                <p class="page-subtitle">Repetição espaçada no estilo Anki: você revê o que está prestes a esquecer.</p>
+            </header>
+
+            <section class="card" aria-labelledby="flashcards-import-title">
+                <div class="section-heading">
+                    <div>
+                        <h2 id="flashcards-import-title">Importar flashcards (formato Anki)</h2>
+                        <p>Envie um arquivo CSV ou HTML exportado do Anki. Cada linha vira um card com frente e verso.</p>
+                    </div>
+                    <div class="flashcards-import-actions">
+                        <input type="file" id="flashcards-import-file" accept=".csv,.html,.txt" aria-label="Selecionar arquivo de flashcards">
+                        <button type="button" class="btn btn-primary" onclick="flashcardsImportarArquivo()" id="flashcards-import-btn" disabled>Importar</button>
+                    </div>
+                    <p id="flashcards-import-aviso" class="flashcards-import-aviso hidden">O CSV deve ter colunas: <code>Frente</code> e <code>Verso</code> (ou <code>Front</code>/<code>Back</code>). Opcional: <code>Tags</code> e <code>Deck</code>.</p>
+                </div>
+            </section>
+
+            <section class="card" aria-labelledby="flashcards-revisao-title" id="flashcards-revisao-section" hidden>
+                <div class="section-heading">
+                    <div>
+                        <h2 id="flashcards-revisao-title">Revisão de hoje</h2>
+                        <p id="flashcards-contador">Carregando cards devidos…</p>
+                    </div>
+                    <button type="button" class="btn btn-sm" onclick="flashcardsResetarSessao()" id="flashcards-resetar">Reiniciar sessão</button>
+                </div>
+
+                <div id="flashcards-vazio" class="flashcards-vazio hidden">
+                    <div class="flashcards-vazio-conteudo">
+                        <img src="/static/icons/icon-notebook.svg" alt="" class="flashcards-vazio-icon">
+                        <h3>Não há cards para revisar agora</h3>
+                        <p>Todos os seus flashcards estão em dia. Volte amanhã ou importe mais cards.</p>
+                        <button type="button" class="btn btn-primary" onclick="flashcardsMostrarTodos()">Ver todos os cards</button>
+                    </div>
+                </div>
+
+                <div id="flashcards-cards" class="flashcards-cards"></div>
+            </section>
+
+            <section class="card" aria-labelledby="flashcards-estatistica-title" id="flashcards-estatistica-section" hidden>
+                <div class="section-heading">
+                    <div>
+                        <h2 id="flashcards-estatistica-title">Estatísticas</h2>
+                        <p>Seu progresso de retenção e revisões.</p>
+                    </div>
+                </div>
+                <div class="stats-grid">
+                    <article class="stat-card">
+                        <p class="stat-label">Total de cards</p>
+                        <p class="stat-value" id="flashcards-stat-total">0</p>
+                    </article>
+                    <article class="stat-card">
+                        <p class="stat-label">Devidos hoje</p>
+                        <p class="stat-value" id="flashcards-stat-devidos">0</p>
+                    </article>
+                    <article class="stat-card">
+                        <p class="stat-label">Aprendidos</p>
+                        <p class="stat-value good" id="flashcards-stat-aprendidos">0</p>
+                    </article>
+                    <article class="stat-card">
+                        <p class="stat-label">Taxa de retenção</p>
+                        <p class="stat-value" id="flashcards-stat-retencao">0%</p>
+                    </article>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <script src="/static/app.js?v=20261229-33"></script>
+</body>
+</html>

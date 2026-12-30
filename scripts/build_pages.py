@@ -34,6 +34,7 @@ PAGES = [
     ("styleguide.html", "styleguide.html", "/styleguide"),
     ("404.html", "404.html", "/404"),
     ("500.html", "500.html", "/500"),
+    ("flashcards.html", "flashcards.html", "/flashcards"),
 ]
 
 

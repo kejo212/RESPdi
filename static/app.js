@@ -19,6 +19,7 @@ let leitorConcluidoUsuario = false;
 let fonteLeitorUsuario = 16;
 let avatarUsuario = '';
 let rankingParticiparUsuario = false;
+let flashcardsUsuario = [];
 let temporizadorSimulado = null;
 
 // O cache local mostra o último estado conhecido na hora e é revalidado em
@@ -27,10 +28,10 @@ const RESP_USER_DATA_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
 const RESP_USER_DATA_DEFAULTS = {
     progresso: {}, cadernos: [], historico: [], listas: [], simulados: [],
     favoritos: [], tentativas: [], anotacoes: [], agenda: [], leitorConcluido: false,
-    avatar: '', rankingParticipar: false
+    avatar: '', rankingParticipar: false, flashcards: []
 };
 const RESP_USER_DATA_CAMPOS_LEVES = [
-    'progresso', 'tentativas', 'historico', 'agenda', 'anotacoes', 'leitorConcluido', 'favoritos', 'avatar', 'rankingParticipar'
+    'progresso', 'tentativas', 'historico', 'agenda', 'anotacoes', 'leitorConcluido', 'favoritos', 'avatar', 'rankingParticipar', 'flashcards'
 ];
 let respSyncCompletoCarregado = false;
 let respSyncCompletoPromise = null;
@@ -180,6 +181,7 @@ function respAplicarDadosUsuario(data, campos) {
     if (deveAplicar('leitorConcluido')) leitorConcluidoUsuario = Boolean(dados.leitorConcluido);
     if (deveAplicar('avatar')) avatarUsuario = respNormalizarAvatar(dados.avatar);
     if (deveAplicar('rankingParticipar')) rankingParticiparUsuario = Boolean(dados.rankingParticipar);
+    if (deveAplicar('flashcards')) flashcardsUsuario = Array.isArray(dados.flashcards) ? dados.flashcards : [];
 }
 
 const RESP_AVATAR_MAX_CHARS = 400000;
@@ -1568,6 +1570,317 @@ window.addEventListener('pageshow', evento => {
     respAgendarContagemFiltros(0);
 });
 
+// ==========================================
+// FLASHCARDS — repetição espaçada (estilo Anki / SM-2)
+// ==========================================
+
+let flashcardSessao = {
+    cards: [],
+    indice: 0,
+    virado: false,
+    inicioSessao: 0,
+};
+
+/* Algoritmo SM-2 (base do Anki).
+   qualidade: 0=novo, 1=difícil, 2=bom, 3=fácil */
+function flashcardsSM2(card, qualidade) {
+    const agora = Date.now();
+    const umDia = 86400000;
+
+    let { repeticao = 0, intervalo = 1, fator = 2.5 } = card;
+
+    if (qualidade < 3) {
+        // Errou ou achou difícil: reinicia repetição e reduz intervalo.
+        repeticao = 0;
+        intervalo = qualidade === 0 ? 1 : Math.max(1, Math.round(intervalo * 0.5));
+        fator = Math.max(1.3, fator - 0.2);
+    } else {
+        repeticao += 1;
+        if (repeticao === 1) intervalo = 1;
+        else if (repeticao === 2) intervalo = 6;
+        else intervalo = Math.round(intervalo * fator);
+        fator = Math.min(3.5, fator + (0.1 - (3 - qualidade) * (0.08 + (3 - qualidade) * 0.02)));
+    }
+
+    return {
+        ...card,
+        repeticao,
+        intervalo,
+        fator: Math.round(fator * 100) / 100,
+        proximaRevisao: agora + intervalo * umDia,
+        ultimaRevisao: agora,
+        totalRevisoes: (card.totalRevisoes || 0) + 1,
+        acertos: qualidade >= 2 ? (card.acertos || 0) + 1 : (card.acertos || 0),
+    };
+}
+
+function flashcardsNovoCard(frente, verso, tags = '', deck = 'Padrão') {
+    const agora = Date.now();
+    return {
+        id: String(Date.now()) + String(Math.random()).slice(2, 7),
+        frente: String(frente || '').trim(),
+        verso: String(verso || '').trim(),
+        tags: String(tags || '').trim(),
+        deck: String(deck || 'Padrão').trim(),
+        repeticao: 0,
+        intervalo: 1,
+        fator: 2.5,
+        proximaRevisao: agora, // devido imediatamente na primeira vez
+        ultimaRevisao: 0,
+        totalRevisoes: 0,
+        acertos: 0,
+        criadoEm: agora,
+    };
+}
+
+function flashcardsCardsDevidos(cards) {
+    const agora = Date.now();
+    return cards.filter(c => c.proximaRevisao <= agora).sort((a, b) => a.proximaRevisao - b.proximaRevisao);
+}
+
+function flashcardsSincronizar() {
+    if (currentUser === 'visitante') return Promise.resolve(true);
+    return syncDB('flashcards', flashcardsUsuario);
+}
+
+function flashcardsCarregarDaSessao() {
+    const sessao = flashcardsCardsDevidos(flashcardsUsuario);
+    flashcardSessao.cards = sessao;
+    flashcardSessao.indice = 0;
+    flashcardSessao.virado = false;
+    flashcardSessao.inicioSessao = Date.now();
+
+    const contador = document.getElementById('flashcards-contador');
+    if (contador) contador.textContent = `${sessao.length} card${sessao.length !== 1 ? 's' : ''} para revisar hoje`;
+
+    const secao = document.getElementById('flashcards-revisao-section');
+    const secaoEstat = document.getElementById('flashcards-estatistica-section');
+    const secaoVazio = document.getElementById('flashcards-vazio');
+    const cardsEl = document.getElementById('flashcards-cards');
+
+    if (secao) secao.hidden = false;
+    if (secaoEstat) secaoEstat.hidden = false;
+
+    flashcardsAtualizarEstatisticas();
+
+    if (sessao.length === 0) {
+        if (secaoVazio) secaoVazio.hidden = false;
+        if (cardsEl) cardsEl.innerHTML = '';
+        return;
+    }
+    if (secaoVazio) secaoVazio.hidden = true;
+    flashcardsMostrarCardAtual();
+}
+
+function flashcardsMostrarCardAtual() {
+    const card = flashcardSessao.cards[flashcardSessao.indice];
+    const cardsEl = document.getElementById('flashcards-cards');
+    const progresso = document.querySelector('.flashcards-progresso');
+
+    if (!card) {
+        cardsEl.innerHTML = '<div class="flashcards-vazio"><p>Sessão encerrada. Todos os cards devidos foram revisados.</p></div>';
+        if (progresso) progresso.textContent = '';
+        return;
+    }
+
+    const html = `
+        <div class="flashcard-card" id="flashcard-card-el" onclick="flashcardsVirarCard()">
+            <div class="flashcard-frente" id="flashcard-frente">${textoSeguro(card.frente)}</div>
+            <div class="flashcard-verso hidden" id="flashcard-verso">${textoSeguro(card.verso)}</div>
+        </div>
+        <div class="flashcards-progresso">Card ${flashcardSessao.indice + 1} de ${flashcardSessao.cards.length} · Clique para virar</div>
+        <div class="flashcards-acoes hidden" id="flashcards-acoes-avaliacao">
+            <button type="button" class="btn-avaliar novamente" onclick="flashcardsAvaliar(0)" aria-label="Novo (1 dia)">Novamente</button>
+            <button type="button" class="btn-avaliar dificil" onclick="flashcardsAvaliar(1)" aria-label="Difícil">Difícil</button>
+            <button type="button" class="btn-avaliar bom" onclick="flashcardsAvaliar(2)" aria-label="Bom">Bom</button>
+            <button type="button" class="btn-avaliar facil" onclick="flashcardsAvaliar(3)" aria-label="Fácil">Fácil</button>
+        </div>
+    `;
+    cardsEl.innerHTML = html;
+}
+
+function flashcardsVirarCard() {
+    const frente = document.getElementById('flashcard-frente');
+    const verso = document.getElementById('flashcard-verso');
+    const cardEl = document.getElementById('flashcard-card-el');
+    const acoes = document.getElementById('flashcards-acoes-avaliacao');
+
+    if (!frente || !verso) return;
+
+    if (!flashcardSessao.virado) {
+        frente.classList.add('hidden');
+        verso.classList.remove('hidden');
+        verso.classList.add('visivel');
+        flashcardSessao.virado = true;
+        if (cardEl) cardEl.classList.add('is-flipping');
+        if (acoes) acoes.classList.remove('hidden');
+    }
+}
+
+function flashcardsAvaliar(qualidade) {
+    const card = flashcardSessao.cards[flashcardSessao.indice];
+    if (!card) return;
+
+    const idx = flashcardsUsuario.findIndex(c => c.id === card.id);
+    const atualizado = flashcardsSM2(card, qualidade);
+
+    if (idx >= 0) flashcardsUsuario[idx] = atualizado;
+    else flashcardsUsuario.push(atualizado);
+
+    flashcardSessao.indice += 1;
+    flashcardSessao.virado = false;
+
+    // Persiste imediatamente
+    flashcardsSincronizar();
+
+    flashcardsMostrarCardAtual();
+    flashcardsAtualizarEstatisticas();
+}
+
+function flashcardsResetarSessao() {
+    flashcardSessao = { cards: [], indice: 0, virado: false, inicioSessao: 0 };
+    flashcardsCarregarDaSessao();
+}
+
+function flashcardsMostrarTodos() {
+    const cardsEl = document.getElementById('flashcards-cards');
+    const secaoVazio = document.getElementById('flashcards-vazio');
+    if (!cardsEl) return;
+    if (flashcardsUsuario.length === 0) {
+        cardsEl.innerHTML = '<div class="flashcards-vazio"><p>Nenhum card importado ainda.</p></div>';
+        return;
+    }
+    const html = flashcardsUsuario.map(c => `
+        <div class="flashcard-card" style="cursor:default;" onclick="event.stopPropagation()">
+            <div class="flashcard-frente">${textoSeguro(c.frente)}</div>
+            <div class="flashcard-verso visivel">${textoSeguro(c.verso)}</div>
+            <div class="flashcards-progresso" style="margin-top:10px;">${c.tags ? `Tags: ${c.tags} · ` : ''}Deck: ${c.deck}</div>
+        </div>
+    `).join('');
+    cardsEl.innerHTML = html;
+    if (secaoVazio) secaoVazio.hidden = true;
+}
+
+function flashcardsAtualizarEstatisticas() {
+    const total = flashcardsUsuario.length;
+    const devidos = flashcardsCardsDevidos(flashcardsUsuario).length;
+    const aprendidos = flashcardsUsuario.filter(c => c.repeticao >= 1).length;
+    const reten = total > 0 ? Math.round((flashcardsUsuario.reduce((s, c) => s + (c.acertos || 0), 0) / Math.max(total, 1)) * 100) : 0;
+
+    const elTotal = document.getElementById('flashcards-stat-total');
+    const elDevidos = document.getElementById('flashcards-stat-devidos');
+    const elAprendidos = document.getElementById('flashcards-stat-aprendidos');
+    const elReten = document.getElementById('flashcards-stat-retencao');
+
+    if (elTotal) elTotal.textContent = total;
+    if (elDevidos) elDevidos.textContent = devidos;
+    if (elAprendidos) elAprendidos.textContent = aprendidos;
+    if (elReten) elReten.textContent = reten + '%';
+}
+
+function flashcardsImportarArquivo() {
+    const input = document.getElementById('flashcards-import-file');
+    if (!input || !input.files || !input.files.length) return;
+    const arquivo = input.files[0];
+    const nome = arquivo.name.toLowerCase();
+
+    const leitor = new FileReader();
+    leitor.onload = (e) => {
+        const texto = e.target.result;
+        let cards = [];
+
+        if (nome.endsWith('.csv') || nome.endsWith('.txt')) {
+            cards = flashcardsParseCSV(texto);
+        } else if (nome.endsWith('.html')) {
+            cards = flashcardsParseHTML(texto);
+        }
+
+        if (cards.length === 0) {
+            mostrarToast('Não foi possível importar cards do arquivo.', { titulo: 'Flashcards' });
+            return;
+        }
+
+        // Adiciona ao lista do usuário (sem duplicar por frente idêntica)
+        const existentes = new Set(flashcardsUsuario.map(c => c.frente.toLowerCase()));
+        const novos = cards.filter(c => !existentes.has(c.frente.toLowerCase()));
+        flashcardsUsuario.push(...novos);
+        flashcardsSincronizar().then(() => {
+            mostrarToast(`${novos.length} card${novos.length !== 1 ? 's' : ''} importado${novos.length !== 1 ? 's' : ''}.`, { titulo: 'Flashcards' });
+            flashcardsCarregarDaSessao();
+        });
+    };
+    leitor.readAsText(arquivo);
+}
+
+function flashcardsParseCSV(texto) {
+    const linhas = texto.split(/\r?\n/).filter(l => l.trim());
+    if (linhas.length < 2) return [];
+
+    const cabecalho = linhas[0].split(';').map(h => h.trim().toLowerCase());
+    if (cabecalho.length === 1) {
+        // tenta vírgula
+        const cab2 = linhas[0].split(',').map(h => h.trim().toLowerCase());
+        if (cab2.length > 1) cabecalho.push(...cab2);
+    }
+
+    const idxFrente = cabecalho.findIndex(h => h === 'frente' || h === 'front');
+    const idxVerso = cabecalho.findIndex(h => h === 'verso' || h === 'back');
+    const idxTags = cabecalho.findIndex(h => h === 'tags');
+    const idxDeck = cabecalho.findIndex(h => h === 'deck');
+
+    if (idxFrente < 0 || idxVerso < 0) return [];
+
+    const cards = [];
+    for (let i = 1; i < linhas.length; i++) {
+        const cols = linhas[i].split(';');
+        const frente = cols[idxFrente]?.trim();
+        const verso = cols[idxVerso]?.trim();
+        const tags = idxTags >= 0 ? (cols[idxTags]?.trim() || '') : '';
+        const deck = idxDeck >= 0 ? (cols[idxDeck]?.trim() || 'Padrão') : 'Padrão';
+        if (frente && verso) cards.push(flashcardsNovoCard(frente, verso, tags, deck));
+    }
+    return cards;
+}
+
+function flashcardsParseHTML(texto) {
+    // Tenta extrair pares frente/verso de tabelas ou divs do Anki HTML exportado
+    const cards = [];
+    const doc = new DOMParser().parseFromString(texto, 'text/html');
+
+    // Estrutura comum do Anki: tabelas com front/back
+    const linhas = doc.querySelectorAll('tr');
+    for (const linha of linhas) {
+        const celulas = Array.from(linha.querySelectorAll('td, th')).map(td => td.textContent.trim());
+        if (celulas.length >= 2) {
+            cards.push(flashcardsNovoCard(celulas[0], celulas[1]));
+        }
+    }
+    if (cards.length > 0) return cards;
+
+    // Fallback: divs com classes front/back
+    const fronts = doc.querySelectorAll('.front, [data-front]');
+    const backs = doc.querySelectorAll('.back, [data-back]');
+    const n = Math.min(fronts.length, backs.length);
+    for (let i = 0; i < n; i++) {
+        cards.push(flashcardsNovoCard(fronts[i].textContent.trim(), backs[i].textContent.trim()));
+    }
+    return cards;
+}
+
+function inicializarFlashcards() {
+    if (!document.getElementById('flashcards-import-file')) return;
+
+    const input = document.getElementById('flashcards-import-file');
+    const btn = document.getElementById('flashcards-import-btn');
+    if (input && btn) {
+        input.addEventListener('change', () => {
+            btn.disabled = !input.files || !input.files.length;
+        });
+    }
+
+    flashcardsCarregarDaSessao();
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('contextmenu', event => {
         const alternativa = event.target.closest('.question-option[data-alternative-letter], .quiz-option[data-alternative-letter]');
@@ -1594,6 +1907,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (document.getElementById('colecoes-browse')) inicializarColecoes();
     if (document.body.classList.contains('page-admin')) inicializarAdmin();
     inicializarQuestoes();
+    inicializarFlashcards();
 
     // 2) Atualiza em segundo plano com o sync compacto (coleções completas só em /colecoes).
     const precisaColecoes = Boolean(document.getElementById('colecoes-browse'));
