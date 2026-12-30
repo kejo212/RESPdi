@@ -44,7 +44,7 @@
         .dashboard-focus-overlay { position: fixed; inset: 0; z-index: 60; opacity: 0; visibility: hidden; pointer-events: none; background: rgba(255, 255, 255, .035); backdrop-filter: blur(0); -webkit-backdrop-filter: blur(0); transition: opacity 360ms ease, backdrop-filter 360ms ease, -webkit-backdrop-filter 360ms ease, visibility 0s linear 360ms; }
         .dashboard-focus-overlay.is-visible { opacity: 1; visibility: visible; pointer-events: auto; backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); transition: opacity 360ms ease, backdrop-filter 360ms ease, -webkit-backdrop-filter 360ms ease, visibility 0s; }
         @media (prefers-reduced-motion: reduce) { .dashboard-focus-overlay, .dashboard-focus-overlay.is-visible { transition-duration: 0s; } }
-        #dashboard-dot-chart { display: block; width: 100%; height: 100%; touch-action: manipulation; outline: none; }
+        #dashboard-dot-chart { display: block; width: 100%; height: 100%; touch-action: manipulation; outline: none; -webkit-tap-highlight-color: transparent; }
         #dashboard-dot-chart:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; border-radius: 4px; }
         .dashboard-dot-tooltip {
             position: absolute; z-index: 5; display: none; transform: translate(-50%, calc(-100% - 11px));
@@ -299,6 +299,7 @@
                     const pointRadius = (studied ? 2.15 : 1.2) * scale;
                     points.push({ baseX: cx + Math.cos(angle) * radius, baseY: cy + Math.sin(angle) * radius,
                         x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius,
+                        impDx: 0, impDy: 0, startImpDx: 0, startImpDy: 0,
                         unitX: Math.cos(angle), unitY: Math.sin(angle), idlePhase: ring.r * 2.4 + angle * .18,
                         radius: pointRadius, day, studied });
                 }
@@ -347,19 +348,38 @@
             points.forEach(point => {
                 // Ondulação radial discreta: anéis respiram juntos, sem alterar os dois estados.
                 const idleOffset = reducedMotion ? 0 : Math.sin(now * .00072 + point.idlePhase) * 1.25 * scale;
-                let dx = point.unitX * idleOffset, dy = point.unitY * idleOffset;
+                const idleDx = point.unitX * idleOffset, idleDy = point.unitY * idleOffset;
+                let targetDx = 0, targetDy = 0;
                 if (impulse && impulseStrength > 0) {
                     const vx = point.baseX - impulse.x, vy = point.baseY - impulse.y;
                     const distance = Math.hypot(vx, vy);
                     if (distance > 0.01) {
                         const reach = Math.min(rect.width, rect.height) * .55;
                         const force = Math.exp(-distance / (reach * .48)) * 7 * scale * impulseStrength;
-                        dx += vx / distance * force;
-                        dy += vy / distance * force;
+                        targetDx = vx / distance * force;
+                        targetDy = vy / distance * force;
                     }
                 }
-                point.x = point.baseX + dx;
-                point.y = point.baseY + dy;
+
+                // Interpolação suave entre o estado anterior e o novo alvo, para
+                // que a segunda bolinha comece de onde a primeira parou.
+                if (impulse && impulse.releaseAt == null) {
+                    const progress = easedProgress((now - impulse.started) / 280);
+                    point.impDx = point.startImpDx + (targetDx - point.startImpDx) * progress;
+                    point.impDy = point.startImpDy + (targetDy - point.startImpDy) * progress;
+                } else if (impulse && impulse.releaseAt != null) {
+                    const progress = easedProgress((now - impulse.releaseAt) / 360);
+                    point.impDx = point.startImpDx * (1 - progress);
+                    point.impDy = point.startImpDy * (1 - progress);
+                } else {
+                    point.impDx *= 0.86;
+                    point.impDy *= 0.86;
+                    if (Math.abs(point.impDx) < 0.05) point.impDx = 0;
+                    if (Math.abs(point.impDy) < 0.05) point.impDy = 0;
+                }
+
+                point.x = point.baseX + idleDx + point.impDx;
+                point.y = point.baseY + idleDy + point.impDy;
                 ctx.beginPath();
                 ctx.arc(point.x, point.y, point.radius, 0, Math.PI * 2);
                 ctx.fillStyle = point.studied ? '#111111' : '#8a8884';
@@ -396,11 +416,19 @@
             canvas.style.cursor = index >= 0 ? 'pointer' : 'default';
         });
         canvas.addEventListener('click', event => {
-            const index= getPointIndex(event);
+            const index = getPointIndex(event);
             if (index < 0) return;
             selected = index;
             wrap.classList.add('is-focused');
             focusOverlay.classList.add('is-visible');
+
+            // Congela a posição atual como ponto de partida para a nova animação,
+            // para que as bolinhas se reorganizem a partir do estado anterior.
+            points.forEach(point => {
+                point.startImpDx = point.impDx;
+                point.startImpDy = point.impDy;
+            });
+
             impulse = { x: points[index].baseX, y: points[index].baseY, started: performance.now(), releaseAt: null, releaseStrength: 0 };
             drawFrame();
             showTip(index);
@@ -412,6 +440,11 @@
             if (impulse) {
                 impulse.releaseStrength = impulseLevel(impulse, performance.now());
                 impulse.releaseAt = performance.now();
+                // Congela a posição atual para o retorno suave à base.
+                points.forEach(point => {
+                    point.startImpDx = point.impDx;
+                    point.startImpDy = point.impDy;
+                });
             }
             drawFrame();
             showTip(-1);
