@@ -1,0 +1,24 @@
+<svg width="1080" height="1080" viewBox="0 0 1080 1080" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1080" height="1080" fill="#ffffff"/>
+  <line x1="0" y1="80" x2="1080" y2="80" stroke="#e5e5e5" stroke-width="1"/>
+  <rect x="80" y="140" width="16" height="60" fill="#0a84ff" rx="8"/>
+  <text x="130" y="230" font-family="system-ui, -apple-system, sans-serif" font-size="52" font-weight="700" fill="#1a1a1a">Seu caderno em 3 passos</text>
+  <text x="130" y="310" font-family="system-ui, -apple-system, sans-serif" font-size="30" fill="#666666">Filtro → Sorteio → Estudo</text>
+  <rect x="80" y="420" width="280" height="400" fill="#f9f9f9" rx="12"/>
+  <circle cx="220" cy="490" r="40" fill="#0a84ff"/>
+  <text x="220" y="498" font-family="system-ui, -apple-system, sans-serif" font-size="40" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+  <text x="110" y="590" font-family="system-ui, -apple-system, sans-serif" font-size="28" fill="#1a1a1a" text-anchor="middle">Escolha o filtro</text>
+  <text x="110" y="630" font-family="system-ui, -apple-system, sans-serif" font-size="22" fill="#666666" text-anchor="middle">Matéria, tema, dificuldade</text>
+  <rect x="400" y="420" width="280" height="400" fill="#f9f9f9" rx="12"/>
+  <circle cx="540" cy="490" r="40" fill="#0a84ff"/>
+  <text x="540" y="498" font-family="system-ui, -apple-system, sans-serif" font-size="40" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+  <text x="430" y="590" font-family="system-ui, -apple-system, sans-serif" font-size="28" fill="#1a1a1a" text-anchor="middle">Sorteie as questões</text>
+  <text x="430" y="630" font-family="system-ui, -apple-system, sans-serif" font-size="22" fill="#666666" text-anchor="middle">Quantidade que quiser</text>
+  <rect x="720" y="420" width="280" height="400" fill="#f9f9f9" rx="12"/>
+  <circle cx="860" cy="490" r="40" fill="#0a84ff"/>
+  <text x="860" y="498" font-family="system-ui, -apple-system, sans-serif" font-size="40" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+  <text x="750" y="590" font-family="system-ui, -apple-system, sans-serif" font-size="28" fill="#1a1a1a" text-anchor="middle">Estude seu caderno</text>
+  <text x="750" y="630" font-family="system-ui, -apple-system, sans-serif" font-size="22" fill="#666666" text-anchor="middle">Com comentário de resolução</text>
+  <rect x="80" y="900" width="920" height="80" fill="#f2f2f2" rx="8"/>
+  <text x="120" y="950" font-family="system-ui, -apple-system, sans-serif" font-size="28" fill="#0a84ff">Crie o seu → link na bio</text>
+</svg>

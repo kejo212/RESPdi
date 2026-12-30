@@ -1,0 +1,16 @@
+<svg width="1080" height="1080" viewBox="0 0 1080 1080" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1080" height="1080" fill="#ffffff"/>
+  <line x1="0" y1="80" x2="1080" y2="80" stroke="#e5e5e5" stroke-width="1"/>
+  <rect x="80" y="140" width="16" height="520" fill="#0a84ff" rx="8"/>
+  <text x="130" y="230" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="700" fill="#1a1a1a">Menos barulho, mais estudo</text>
+  <rect x="80" y="360" width="920" height="460" fill="#f9f9f9" rx="12"/>
+  <text x="140" y="450" font-family="system-ui, -apple-system, sans-serif" font-size="40" fill="#3a3a3a">Por que a tela do RESPdi é intencionalmente simples?</text>
+  <text x="140" y="530" font-family="system-ui, -apple-system, sans-serif" font-size="30" fill="#666666">Sem distrações. Sem notificações desnecessárias.</text>
+  <text x="140" y="575" font-family="system-ui, -apple-system, sans-serif" font-size="30" fill="#666666">Apenas você, a questão e o comentário de resolução.</text>
+  <rect x="80" y="720" width="450" height="160" fill="#ffffff" rx="8"/>
+  <text x="120" y="785" font-family="system-ui, -apple-system, sans-serif" font-size="32" fill="#1a1a1a">Foco total.</text>
+  <rect x="550" y="720" width="450" height="160" fill="#ffffff" rx="8"/>
+  <text x="590" y="785" font-family="system-ui, -apple-system, sans-serif" font-size="32" fill="#1a1a1a">Retenção real.</text>
+  <rect x="80" y="920" width="920" height="80" fill="#f2f2f2" rx="8"/>
+  <text x="120" y="970" font-family="system-ui, -apple-system, sans-serif" font-size="28" fill="#0a84ff">Link na bio → RESPdi</text>
+</svg>

@@ -1,0 +1,6 @@
+<svg width="1080" height="1080" viewBox="0 0 1080 1080" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1080" height="1080" fill="#ffffff"/>
+  <circle cx="540" cy="540" r="500" fill="#f2f2f2"/>
+  <text x="540" y="560" font-family="system-ui, -apple-system, sans-serif" font-size="320" font-weight="600" fill="#0a84ff" text-anchor="middle" letter-spacing="-20">RD</text>
+  <text x="540" y="960" font-family="system-ui, -apple-system, sans-serif" font-size="48" fill="#666666" text-anchor="middle">RESPdi</text>
+</svg>

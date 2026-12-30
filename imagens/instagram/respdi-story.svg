@@ -1,0 +1,19 @@
+<svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1080" height="1920" fill="#ffffff"/>
+  <line x1="0" y1="80" x2="1080" y2="80" stroke="#e5e5e5" stroke-width="1"/>
+  <line x1="80" y1="0" x2="80" y2="1920" stroke="#e5e5e5" stroke-width="1"/>
+  <rect x="80" y="160" width="920" height="140" fill="#f9f9f9" rx="8"/>
+  <text x="120" y="255" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="600" fill="#1a1a1a">Quiz rápido</text>
+  <rect x="80" y="360" width="920" height="400" fill="#ffffff"/>
+  <text x="120" y="440" font-family="system-ui, -apple-system, sans-serif" font-size="44" fill="#3a3a3a">Qual alternativa você elimina primeiro?</text>
+  <rect x="80" y="820" width="430" height="100" fill="#f2f2f2" rx="8"/>
+  <text x="120" y="885" font-family="system-ui, -apple-system, sans-serif" font-size="38" fill="#1a1a1a">A) Alternativa A</text>
+  <rect x="570" y="820" width="430" height="100" fill="#f2f2f2" rx="8"/>
+  <text x="610" y="885" font-family="system-ui, -apple-system, sans-serif" font-size="38" fill="#1a1a1a">B) Alternativa B</text>
+  <rect x="80" y="960" width="430" height="100" fill="#f2f2f2" rx="8"/>
+  <text x="120" y="1025" font-family="system-ui, -apple-system, sans-serif" font-size="38" fill="#1a1a1a">C) Alternativa C</text>
+  <rect x="570" y="960" width="430" height="100" fill="#f2f2f2" rx="8"/>
+  <text x="610" y="1025" font-family="system-ui, -apple-system, sans-serif" font-size="38" fill="#1a1a1a">D) Alternativa D</text>
+  <rect x="80" y="1650" width="920" height="100" fill="#f9f9f9" rx="8"/>
+  <text x="120" y="1715" font-family="system-ui, -apple-system, sans-serif" font-size="36" fill="#666666">Responda nos stories →</text>
+</svg>

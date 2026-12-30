@@ -1,0 +1,10 @@
+<svg width="1080" height="1080" viewBox="0 0 1080 1080" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1080" height="1080" fill="#ffffff"/>
+  <line x1="0" y1="80" x2="1080" y2="80" stroke="#e5e5e5" stroke-width="1"/>
+  <rect x="80" y="140" width="16" height="520" fill="#0a84ff" rx="8"/>
+  <text x="130" y="320" font-family="system-ui, -apple-system, sans-serif" font-size="64" font-weight="700" fill="#1a1a1a">Anatomia de uma</text>
+  <text x="130" y="400" font-family="system-ui, -apple-system, sans-serif" font-size="64" font-weight="700" fill="#1a1a1a">questão bem resolvida</text>
+  <text x="130" y="500" font-family="system-ui, -apple-system, sans-serif" font-size="32" fill="#666666">Passo a passo para tirar o máximo de cada questão</text>
+  <rect x="80" y="880" width="920" height="80" fill="#f2f2f2" rx="8"/>
+  <text x="120" y="930" font-family="system-ui, -apple-system, sans-serif" font-size="28" fill="#0a84ff">Deslize →</text>
+</svg>

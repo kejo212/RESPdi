@@ -1,0 +1,15 @@
+<svg width="1080" height="1080" viewBox="0 0 1080 1080" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1080" height="1080" fill="#ffffff"/>
+  <line x1="0" y1="80" x2="1080" y2="80" stroke="#e5e5e5" stroke-width="1"/>
+  <rect x="80" y="140" width="16" height="560" fill="#0a84ff" rx="8"/>
+  <text x="130" y="240" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="700" fill="#1a1a1a">Foco em um bloco só</text>
+  <rect x="80" y="360" width="920" height="460" fill="#f9f9f9" rx="12"/>
+  <text x="140" y="450" font-family="system-ui, -apple-system, sans-serif" font-size="38" fill="#3a3a3a">Por que estudar menos cansa menos?</text>
+  <text x="140" y="530" font-family="system-ui, -apple-system, sans-serif" font-size="28" fill="#666666">No RESPdi você escolhe o tema, a quantidade</text>
+  <text x="140" y="575" font-family="system-ui, -apple-system, sans-serif" font-size="28" fill="#666666">e estuda apenas aquilo. Sem rolagem infinita.</text>
+  <text x="140" y="620" font-family="system-ui, -apple-system, sans-serif" font-size="28" fill="#666666">Sem aba de "novidades" para te desviar.</text>
+  <rect x="140" y="700" width="800" height="140" fill="#ffffff" rx="8"/>
+  <text x="180" y="770" font-family="system-ui, -apple-system, sans-serif" font-size="36" fill="#1a1a1a">Um bloco de cada vez.</text>
+  <rect x="80" y="920" width="920" height="80" fill="#f2f2f2" rx="8"/>
+  <text x="120" y="970" font-family="system-ui, -apple-system, sans-serif" font-size="28" fill="#0a84ff">Comece um bloco → link na bio</text>
+</svg>

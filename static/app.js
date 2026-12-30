@@ -1153,6 +1153,10 @@ function inicializarQuestaoCompartilhada() {
     if (loginEl) loginEl.hidden = true;
     if (contentEl) contentEl.hidden = false;
 
+    console.log('[DEBUG questao] loginEl:', loginEl, 'hidden:', loginEl?.hidden);
+    console.log('[DEBUG questao] contentEl:', contentEl, 'hidden:', contentEl?.hidden, 'display:', contentEl?.style?.display);
+    console.log('[DEBUG questao] contentEl classList:', contentEl?.classList);
+
     console.log('[DEBUG questao] Login OK, carregando questão:', questaoId);
 
     if (!questaoId) {
@@ -1205,6 +1209,14 @@ function renderizarQuestaoShared(q) {
     // Armazena para uso posterior
     window.questaoSharedData = { id: String(q.id), gabarito, comentario: q.comentario || '' };
     console.log('[DEBUG questao] Renderização completa');
+    
+    // Debug pós-render
+    setTimeout(() => {
+        const contentEl = document.getElementById('questao-shared-content');
+        console.log('[DEBUG questao] Pós-render contentEl:', contentEl, 'hidden:', contentEl?.hidden, 'classList:', contentEl?.classList);
+        const enunciadoEl = document.getElementById('questao-shared-enunciado');
+        console.log('[DEBUG questao] Pós-render enunciadoEl:', enunciadoEl, 'innerHTML:', enunciadoEl?.innerHTML?.substring(0, 100));
+    }, 100);
 }
 
 window.questaoSharedSelecionar = function(id, letra) {
