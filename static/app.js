@@ -1135,29 +1135,28 @@ function inicializarQuestaoCompartilhada() {
     // Verifica se está logado: usa variável global currentUser + fallback direto no localStorage
     // (o currentUser é setado no topo do script, mas leitura direta garante estado atual)
     const userFromStorage = localStorage.getItem('currentUser');
-    console.log('[DEBUG questao] currentUser global:', currentUser, '| localStorage:', userFromStorage);
     const isLoggedIn = (currentUser && currentUser !== 'visitante') || (userFromStorage && userFromStorage !== 'visitante');
-    console.log('[DEBUG questao] isLoggedIn:', isLoggedIn);
-    // Indicador visual para debug mobile (remove depois)
-    const debugEl = document.createElement('div');
-    debugEl.style.cssText = 'position:fixed;bottom:10px;right:10px;background:rgba(0,0,0,0.8);color:#0f0;padding:8px 12px;font:12px monospace;z-index:9999;border-radius:4px;';
-    debugEl.textContent = `currentUser: ${currentUser} | localStorage: ${userFromStorage} | isLoggedIn: ${isLoggedIn}`;
-    document.body.appendChild(debugEl);
 
     if (!isLoggedIn) {
-        if (loginEl) loginEl.hidden = false;
-        if (contentEl) contentEl.hidden = true;
+        if (loginEl) {
+            loginEl.hidden = false;
+            loginEl.classList.remove('hidden');
+        }
+        if (contentEl) {
+            contentEl.hidden = true;
+            contentEl.classList.add('hidden');
+        }
         return;
     }
 
-    if (loginEl) loginEl.hidden = true;
-    if (contentEl) contentEl.hidden = false;
-
-    console.log('[DEBUG questao] loginEl:', loginEl, 'hidden:', loginEl?.hidden);
-    console.log('[DEBUG questao] contentEl:', contentEl, 'hidden:', contentEl?.hidden, 'display:', contentEl?.style?.display);
-    console.log('[DEBUG questao] contentEl classList:', contentEl?.classList);
-
-    console.log('[DEBUG questao] Login OK, carregando questão:', questaoId);
+    if (loginEl) {
+        loginEl.hidden = true;
+        loginEl.classList.add('hidden');
+    }
+    if (contentEl) {
+        contentEl.hidden = false;
+        contentEl.classList.remove('hidden');
+    }
 
     if (!questaoId) {
         const enunciadoEl = document.getElementById('questao-shared-enunciado');
@@ -1166,25 +1165,16 @@ function inicializarQuestaoCompartilhada() {
     }
 
     // Carrega a questão
-    console.log('[DEBUG questao] Fetching /api/questoes/' + questaoId);
     fetch(`/api/questoes/${encodeURIComponent(questaoId)}`, { cache: 'no-store' })
-        .then(r => {
-            console.log('[DEBUG questao] Response status:', r.status);
-            return r.ok ? r.json() : Promise.reject(r.status);
-        })
-        .then(q => {
-            console.log('[DEBUG questao] Questão carregada:', q);
-            renderizarQuestaoShared(q);
-        })
-        .catch(err => {
-            console.error('[DEBUG questao] Erro ao carregar:', err);
+        .then(r => r.ok ? r.json() : Promise.reject())
+        .then(q => renderizarQuestaoShared(q))
+        .catch(() => {
             const enunciadoEl = document.getElementById('questao-shared-enunciado');
-            if (enunciadoEl) enunciadoEl.textContent = 'Não foi possível carregar a questão. Erro: ' + err;
+            if (enunciadoEl) enunciadoEl.textContent = 'Não foi possível carregar a questão.';
         });
 }
 
 function renderizarQuestaoShared(q) {
-    console.log('[DEBUG questao] Renderizando questão:', q.id);
     const enunciado = limparQuebrasTexto(String(q.enunciado || '')).replace(/^Enunciado\s*:\s*/i, '');
     const alternativas = Array.isArray(q.alternativas) ? q.alternativas.map(a => limparQuebrasTexto(String(a))) : [];
     const gabarito = String(q.gabarito_letra || '').trim();
@@ -1208,15 +1198,6 @@ function renderizarQuestaoShared(q) {
 
     // Armazena para uso posterior
     window.questaoSharedData = { id: String(q.id), gabarito, comentario: q.comentario || '' };
-    console.log('[DEBUG questao] Renderização completa');
-    
-    // Debug pós-render
-    setTimeout(() => {
-        const contentEl = document.getElementById('questao-shared-content');
-        console.log('[DEBUG questao] Pós-render contentEl:', contentEl, 'hidden:', contentEl?.hidden, 'classList:', contentEl?.classList);
-        const enunciadoEl = document.getElementById('questao-shared-enunciado');
-        console.log('[DEBUG questao] Pós-render enunciadoEl:', enunciadoEl, 'innerHTML:', enunciadoEl?.innerHTML?.substring(0, 100));
-    }, 100);
 }
 
 window.questaoSharedSelecionar = function(id, letra) {
