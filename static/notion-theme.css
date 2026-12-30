@@ -1341,6 +1341,7 @@ body.rank-map-fullscreen-open { overflow: hidden; }
 .quiz-btn-texto {
   font-size: 15px;
   padding: 6px 14px;
+  max-width: 110px;
 }
 
 .quiz-btn-icon img { width: 18px; height: 18px; display: block; pointer-events: none; }
