@@ -1187,6 +1187,17 @@ function renderizarQuestaoShared(q) {
     const enunciadoEl = document.getElementById('questao-shared-enunciado');
     if (enunciadoEl) enunciadoEl.innerHTML = `<span class="question-number">#${q.id}</span>${textoSeguro(enunciado)}`;
 
+    // Hierarquia: tema > assunto > subassunto (vem em temas_dinamicos: [tema, assunto, subassunto])
+    const hierarquiaEl = document.getElementById('questao-shared-hierarquia');
+    if (hierarquiaEl && Array.isArray(q.temas_dinamicos) && q.temas_dinamicos.length) {
+        const partes = q.temas_dinamicos.filter(Boolean).map(p => textoSeguro(String(p).trim()));
+        if (partes.length) {
+            hierarquiaEl.innerHTML = partes.map((p, i) =>
+                i > 0 ? `<span class="hierarchy-sep">›</span><span>${p}</span>` : `<span>${p}</span>`
+            ).join('');
+        }
+    }
+
     const html = alternativas.map((alt) => {
         const texto = String(alt);
         const letra = texto.trim().charAt(0);
