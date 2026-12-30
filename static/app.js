@@ -707,7 +707,9 @@ function renderizarQuestoesUI(questoes) {
                 else classe += ' is-dimmed';
                 extra = ' disabled';
             }
-            return `<button type="button" id="btn-${id}-${textoSeguro(letra)}" class="${classe}"${extra} onclick="responderMestre('${id}', '${textoSeguro(letra)}', '${textoSeguro(gabarito)}')">${textoSeguro(texto)}</button>`;
+            const eliminada = Boolean((eliminadasMestre[String(q.id)] || new Set()).has(letra));
+            if (eliminada) { classe += ' is-eliminated'; extra = ' disabled'; }
+            return `<button type="button" id="btn-${id}-${textoSeguro(letra)}" class="${classe}" data-question-id="${id}" data-alternative-letter="${textoSeguro(letra)}"${extra} onclick="responderMestre('${id}', '${textoSeguro(letra)}', '${textoSeguro(gabarito)}')">${textoSeguro(texto)}</button>`;
         }).join('');
 
         const resultadoTag = respondida
@@ -754,6 +756,9 @@ function renderizarQuestoesUI(questoes) {
     container.innerHTML = html;
     window.ultimasQuestoesFiltradas = lista;
 }
+
+// Alternativas riscadas na lista de questões (right-click / menu de contexto).
+const eliminadasMestre = Object.create(null);
 
 // ==========================================
 // MODO QUESTÃO INDIVIDUAL (uma por vez)
@@ -920,7 +925,7 @@ async function renderizarQuestaoQuiz() {
             if (eliminada) { classe += ' is-dimmed'; extra = ' disabled'; }
             if (selecionada) classe += ' is-selected';
         }
-        return `<div style="display:flex;align-items:center;position:relative;"><button type="button" class="${classe}" onclick="selecionarAlternativaQuiz('${textoSeguro(id)}', '${textoSeguro(letra)}')"${extra}>${textoSeguro(texto)}</button><button type="button" class="tesoura${eliminada ? ' eliminada' : ''}" onclick="eliminarAlternativaQuiz('${textoSeguro(id)}', '${textoSeguro(letra)}')" aria-label="Eliminar alternativa ${letra}"><img src="/static/icons/icon-scissors.svg" alt=""></button></div>`;
+        return `<div style="display:flex;align-items:center;position:relative;"><button type="button" class="${classe}" data-question-id="${textoSeguro(id)}" data-alternative-letter="${textoSeguro(letra)}" onclick="selecionarAlternativaQuiz('${textoSeguro(id)}', '${textoSeguro(letra)}')"${extra}>${textoSeguro(texto)}</button><button type="button" class="tesoura${eliminada ? ' eliminada' : ''}" onclick="eliminarAlternativaQuiz('${textoSeguro(id)}', '${textoSeguro(letra)}')" aria-label="Eliminar alternativa ${letra}"><img src="/static/icons/icon-scissors.svg" alt=""></button></div>`;
     }).join('');
 
     document.getElementById('quiz-alternativas').innerHTML = html;
@@ -959,9 +964,31 @@ function selecionarAlternativaQuiz(id, letra) {
 function eliminarAlternativaQuiz(id, letra) {
     const key = String(id);
     if (!eliminadasQuiz[key]) eliminadasQuiz[key] = new Set();
-    eliminadasQuiz[key].add(letra);
-    delete escolhaQuiz[key];
+    if (eliminadasQuiz[key].has(letra)) eliminadasQuiz[key].delete(letra);
+    else eliminadasQuiz[key].add(letra);
+    if (eliminadasQuiz[key].has(letra)) delete escolhaQuiz[key];
     renderizarQuestaoQuiz();
+}
+
+function alternarEliminacaoAlternativa(botao) {
+    const id = String(botao.dataset.questionId || '');
+    const letra = String(botao.dataset.alternativeLetter || '');
+    if (!id || !letra) return;
+    if (botao.classList.contains('quiz-option')) {
+        eliminarAlternativaQuiz(id, letra);
+        return;
+    }
+    if (!eliminadasMestre[id]) eliminadasMestre[id] = new Set();
+    const set = eliminadasMestre[id];
+    if (set.has(letra)) set.delete(letra);
+    else set.add(letra);
+    const status = progressoUsuario[id];
+    const respondida = Boolean(status && status.timestamp && status.escolhida && status.escolhida !== '-');
+    document.querySelectorAll('.question-option[data-question-id="' + CSS.escape(id) + '"][data-alternative-letter="' + CSS.escape(letra) + '"]').forEach(opcao => {
+        const eliminada = set.has(letra);
+        opcao.classList.toggle('is-eliminated', eliminada);
+        if (!respondida) opcao.disabled = eliminada;
+    });
 }
 
 function responderQuestaoAtual() {
@@ -1033,8 +1060,19 @@ function alternarFavoritoQuiz() {
 
 function reportarQuestaoAtual() {
     const id = idsFazendoQuestoes[indiceFazendoQuestoes];
-    const box = document.getElementById(`report-box-${id}`);
-    if (box) box.classList.toggle('hidden');
+    const article = document.getElementById('questao-individual');
+    if (!id || !article) return;
+    let box = document.getElementById(`report-box-${id}`);
+    if (!box) {
+        box = document.createElement('div');
+        box.id = `report-box-${id}`;
+        box.className = 'report-box hidden';
+        box.innerHTML = `<p>Reportar problema nesta questão</p><textarea id="texto-report-${textoSeguro(id)}" rows="2" placeholder="Ex.: gabarito incorreto, enunciado incompleto..."></textarea><div class="report-actions"><button type="button" class="btn btn-sm" data-report-cancel>Cancelar</button><button type="button" class="btn btn-sm btn-danger" data-report-submit>Enviar reporte</button></div>`;
+        article.appendChild(box);
+        box.querySelector('[data-report-cancel]').addEventListener('click', () => box.classList.add('hidden'));
+        box.querySelector('[data-report-submit]').addEventListener('click', () => enviarReporte(id));
+    }
+    box.classList.toggle('hidden');
 }
 
 function atualizarTagResultadoQuestao(id) {
@@ -1531,6 +1569,12 @@ window.addEventListener('pageshow', evento => {
 });
 
 document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('contextmenu', event => {
+        const alternativa = event.target.closest('.question-option[data-alternative-letter], .quiz-option[data-alternative-letter]');
+        if (!alternativa) return;
+        event.preventDefault();
+        alternarEliminacaoAlternativa(alternativa);
+    });
     document.addEventListener('input', (event) => {
         const alvo = event.target;
         if (!alvo || !alvo.matches || !alvo.matches('input, select, textarea')) return;
@@ -2167,17 +2211,281 @@ function renderizarResumoDesempenho() {
 }
 
 const RESP_RANK_DEMONSTRACAO = [
-    { nome: 'Lia M.', questoes: 930, taxa: 84, iniciais: 'LM', cor: '#5c93cf', claro: '#d6e7fa' },
-    { nome: 'Rafael C.', questoes: 280, taxa: 89, iniciais: 'RC', cor: '#bb8068', claro: '#f5dfd5' },
-    { nome: 'Nina A.', questoes: 76, taxa: 96, iniciais: 'NA', cor: '#9875bd', claro: '#e8def3' },
-    { nome: 'Caio R.', questoes: 1240, taxa: 76, iniciais: 'CR', cor: '#569a89', claro: '#d5eee5' },
-    { nome: 'Bia S.', questoes: 430, taxa: 67, iniciais: 'BS', cor: '#d18c46', claro: '#f8e7ce' },
-    { nome: 'Theo F.', questoes: 1780, taxa: 82, iniciais: 'TF', cor: '#7383bd', claro: '#e0e5f8' }
+    { id: 'demo-lia', nome: 'Lia M.', questoes: 930, taxa: 84, iniciais: 'LM', cor: '#5c93cf', claro: '#d6e7fa', demo: true },
+    { id: 'demo-rafael', nome: 'Rafael C.', questoes: 280, taxa: 89, iniciais: 'RC', cor: '#bb8068', claro: '#f5dfd5', demo: true },
+    { id: 'demo-nina', nome: 'Nina A.', questoes: 76, taxa: 96, iniciais: 'NA', cor: '#9875bd', claro: '#e8def3', demo: true },
+    { id: 'demo-caio', nome: 'Caio R.', questoes: 1240, taxa: 76, iniciais: 'CR', cor: '#569a89', claro: '#d5eee5', demo: true },
+    { id: 'demo-bia', nome: 'Bia S.', questoes: 430, taxa: 67, iniciais: 'BS', cor: '#d18c46', claro: '#f8e7ce', demo: true },
+    { id: 'demo-theo', nome: 'Theo F.', questoes: 1780, taxa: 82, iniciais: 'TF', cor: '#7383bd', claro: '#e0e5f8', demo: true }
 ];
+const RESP_RANK_CORES = [
+    ['#367bc6', '#dcecff'], ['#579b88', '#d9eee7'], ['#a17abd', '#eee4f6'],
+    ['#c47e62', '#f5e2d9'], ['#6986bc', '#e0e8f7'], ['#b78a3d', '#f6ecd5'],
+    ['#4f9ba8', '#dcf1f2'], ['#bd6c89', '#f7e1e9']
+];
+const RESP_RANK_NOS = new Map();
+let respRankFrame = 0;
+let respRankLastFrame = 0;
+let respRankPollTimer = null;
+let respRankResizeObserver = null;
+let respRankLive = [];
+let respRankSignature = '';
+let respRankTotalReal = 0;
+let respRankRequestAtivo = false;
+let respRankZoom = 1;
+let respRankPanX = 0;
+let respRankPanY = 0;
+let respRankDrag = null;
 
-function respRankTamanhoBolha(questoes, taxa) {
-    const tamanho = 54 + Math.sqrt(Math.max(0, Number(questoes) || 0)) * (0.55 + Math.max(0, Math.min(100, Number(taxa) || 0)) / 100) * 1.25;
-    return Math.round(Math.max(66, Math.min(142, tamanho)));
+function respRankTamanhoBolha(questoes, taxa, quantidade) {
+    const acerto = Math.max(0, Math.min(100, Number(taxa) || 0)) / 100;
+    const volume = Math.sqrt(Math.max(0, Number(questoes) || 0));
+    // Tamanho expressivo: baixo volume = bola bem pequena; alto volume e boa taxa = bola maior.
+    const base = 12 + volume * (5 + acerto * 4);
+    return Math.round(Math.max(12, Math.min(100, base)));
+}
+
+function respRankNomeIniciais(nome) {
+    return String(nome || 'U').trim().split(/\s+/).slice(0, 2).map(parte => parte.charAt(0)).join('').toLocaleUpperCase('pt-BR') || 'U';
+}
+
+function respRankCor(id) {
+    let hash = 0;
+    for (const caractere of String(id || '')) hash = (hash * 31 + caractere.charCodeAt(0)) | 0;
+    return RESP_RANK_CORES[Math.abs(hash) % RESP_RANK_CORES.length];
+}
+
+function respRankHashAvatar(avatar) {
+    const texto = String(avatar || '');
+    let hash = 2166136261;
+    for (let i = 0; i < texto.length; i += 1) hash = Math.imul(hash ^ texto.charCodeAt(i), 16777619);
+    return texto.length + ':' + (hash >>> 0);
+}
+
+function respRankDefinirStatus(texto, erro) {
+    const status = document.getElementById('rank-live-status');
+    if (!status) return;
+    status.textContent = texto;
+    status.classList.toggle('is-error', Boolean(erro));
+}
+
+function respRankLimitarPan() {
+    const board = document.getElementById('rank-network-board');
+    if (!board) return;
+    const largura = board.clientWidth || 700;
+    const altura = board.clientHeight || 360;
+    const limiteX = Math.max(42, (respRankZoom - 1) * largura / 2 + 42);
+    const limiteY = Math.max(42, (respRankZoom - 1) * altura / 2 + 42);
+    respRankPanX = Math.max(-limiteX, Math.min(limiteX, respRankPanX));
+    respRankPanY = Math.max(-limiteY, Math.min(limiteY, respRankPanY));
+}
+
+function respRankAplicarViewport() {
+    const stage = document.getElementById('rank-network-stage');
+    if (!stage) return;
+    respRankLimitarPan();
+    stage.style.transform = 'translate3d(' + respRankPanX.toFixed(1) + 'px,' + respRankPanY.toFixed(1) + 'px,0) scale(' + respRankZoom.toFixed(2) + ')';
+}
+
+function respRankAtualizarControleTelaCheia() {
+    const botao = document.querySelector('[data-rank-map-action="fullscreen"]');
+    const board = document.getElementById('rank-network-board');
+    if (!botao || !board) return;
+    const ativa = document.fullscreenElement === board || board.classList.contains('is-fullscreen');
+    botao.setAttribute('aria-label', ativa ? 'Sair da tela cheia' : 'Abrir mapa em tela cheia');
+    botao.setAttribute('aria-pressed', String(ativa));
+    botao.title = ativa ? 'Sair da tela cheia' : 'Tela cheia';
+    botao.classList.toggle('is-active', ativa);
+}
+
+async function respRankAlternarTelaCheia() {
+    const board = document.getElementById('rank-network-board');
+    if (!board) return;
+    if (document.fullscreenElement === board) {
+        try { await document.exitFullscreen(); } catch (e) {}
+        return;
+    }
+    if (board.classList.contains('is-fullscreen')) {
+        board.classList.remove('is-fullscreen');
+        document.body.classList.remove('rank-map-fullscreen-open');
+        respRankAtualizarControleTelaCheia();
+        return;
+    }
+    if (typeof board.requestFullscreen === 'function') {
+        try {
+            await board.requestFullscreen();
+            return;
+        } catch (e) {}
+    }
+    board.classList.add('is-fullscreen');
+    document.body.classList.add('rank-map-fullscreen-open');
+    respRankAtualizarControleTelaCheia();
+}
+
+function respRankPosicaoInicial(id, indice, largura, altura, raio) {
+    let hash = 0;
+    for (const caractere of String(id)) hash = ((hash << 5) - hash + caractere.charCodeAt(0)) | 0;
+    const angulo = indice * 2.399963 + (Math.abs(hash) % 100) / 100;
+    const anel = 0.28 + 0.64 * Math.sqrt((indice + 0.5) / Math.max(1, 18));
+    const alcanceX = Math.max(0, largura / 2 - raio - 12);
+    const alcanceY = Math.max(0, altura / 2 - raio - 34);
+    return {
+        x: largura / 2 + Math.cos(angulo) * alcanceX * anel,
+        y: altura / 2 + Math.sin(angulo) * alcanceY * anel,
+        vx: Math.sin(angulo * 2) * 0.18,
+        vy: Math.cos(angulo * 3) * 0.18,
+        raio: raio,
+        tamanho: raio * 2,
+        fase: (Math.abs(hash) % 500) / 80
+    };
+}
+
+function respRankCriarNo(participante, indice, quantidade) {
+    const cor = participante.demo ? [participante.cor, participante.claro] : respRankCor(participante.id);
+    const tamanho = respRankTamanhoBolha(participante.questoes, participante.taxa, quantidade);
+    const nome = textoSeguro(participante.nome || 'Estudante');
+    const detalhe = respFormatoNumero(participante.questoes) + (participante.questoes === 1 ? ' questão' : ' questões');
+    const avatarSeguro = respNormalizarAvatar(participante.avatar);
+    const conteudoAvatar = avatarSeguro
+        ? '<img src="' + textoSeguro(avatarSeguro) + '" alt="" loading="lazy" decoding="async">'
+        : '<span class="rank-bubble-initial" aria-hidden="true">' + textoSeguro(respRankNomeIniciais(participante.nome)) + '</span>';
+    const no = document.createElement('article');
+    no.className = 'rank-network-node' + (participante.atual ? ' is-current' : '') + (participante.demo ? ' is-demo' : '');
+    no.dataset.rankId = String(participante.id);
+    no.style.setProperty('--rank-bubble-size', tamanho + 'px');
+    no.style.setProperty('--rank-bubble-color', cor[0]);
+    no.style.setProperty('--rank-bubble-light', cor[1]);
+    no.setAttribute('aria-label', (participante.nome || 'Estudante') + ': ' + participante.taxa + '% de acerto em ' + detalhe + (participante.demo ? ', perfil fictício de demonstração' : participante.atual ? ', sua conta' : ', participante do rank'));
+    no.innerHTML = '<div class="rank-bubble" title="' + nome + ' · ' + participante.taxa + '% · ' + textoSeguro(detalhe) + '">' + conteudoAvatar + '<span class="rank-bubble-rate">' + participante.taxa + '%</span></div>' +
+        '<span class="rank-node-name">' + nome + (participante.atual ? ' · você' : '') + '</span>' +
+        '<span class="rank-node-count">' + textoSeguro(detalhe) + '</span>';
+    const board = document.getElementById('rank-network-board');
+    const posicao = respRankPosicaoInicial(participante.id, indice, board.clientWidth || 700, board.clientHeight || 300, tamanho / 2);
+    return { id: String(participante.id), el: no, x: posicao.x, y: posicao.y, vx: posicao.vx, vy: posicao.vy, raio: posicao.raio, fase: posicao.fase };
+}
+
+function respRankAtualizarMapa(participantes) {
+    const board = document.getElementById('rank-network-board');
+    const stage = document.getElementById('rank-network-stage');
+    if (!board || !stage) return;
+    const largura = board.clientWidth || 700;
+    const altura = board.clientHeight || 300;
+    const ativos = new Set(participantes.map(participante => String(participante.id)));
+    for (const [id, no] of RESP_RANK_NOS) {
+        if (!ativos.has(id)) {
+            no.el.remove();
+            RESP_RANK_NOS.delete(id);
+        }
+    }
+    participantes.forEach((participante, indice) => {
+        const id = String(participante.id);
+        const tamanho = respRankTamanhoBolha(participante.questoes, participante.taxa, participantes.length);
+        let no = RESP_RANK_NOS.get(id);
+        if (!no) {
+            no = respRankCriarNo(participante, indice, participantes.length);
+            RESP_RANK_NOS.set(id, no);
+            stage.appendChild(no.el);
+        } else {
+            const novo = respRankCriarNo(participante, indice, participantes.length);
+            no.el.replaceWith(novo.el);
+            no.el = novo.el;
+            no.raio = novo.raio;
+        }
+        no.raio = tamanho / 2;
+        no.el.style.setProperty('--rank-bubble-size', tamanho + 'px');
+        const limiteX = Math.max(64, largura - 64);
+        no.x = Math.max(Math.min(64, largura / 2), Math.min(limiteX, no.x));
+        no.y = Math.max(no.raio + 8, Math.min(altura - no.raio - 44, no.y));
+    });
+    if (!respRankFrame) respRankFrame = requestAnimationFrame(respRankAnimarMapa);
+}
+
+function respRankAnimarMapa(agora) {
+    respRankFrame = 0;
+    const board = document.getElementById('rank-network-board');
+    if (!board || board.hidden || !rankingParticiparUsuario || document.hidden || !RESP_RANK_NOS.size) return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        for (const no of RESP_RANK_NOS.values()) no.el.style.transform = 'translate3d(' + no.x + 'px,' + no.y + 'px,0) translate(-50%,calc(-50% - 16px))';
+        return;
+    }
+    const largura = board.clientWidth || 700;
+    const altura = board.clientHeight || 300;
+    const dt = respRankLastFrame ? Math.min(2, Math.max(0.55, (agora - respRankLastFrame) / 16.67)) : 1;
+    respRankLastFrame = agora;
+    const nos = Array.from(RESP_RANK_NOS.values());
+    for (let i = 0; i < nos.length; i += 1) {
+        const a = nos[i];
+        let ax = Math.sin(agora / 1250 + a.fase) * 0.0025;
+        let ay = Math.cos(agora / 1510 + a.fase * 1.4) * 0.0025;
+        for (let j = i + 1; j < nos.length; j += 1) {
+            const b = nos[j];
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            let distancia = Math.sqrt(dx * dx + dy * dy) || 0.01;
+            const ux = dx / distancia;
+            const uy = dy / distancia;
+            const distanciaMinima = a.raio + b.raio + 24;
+            if (distancia < distanciaMinima) {
+                const sobreposicao = distanciaMinima - distancia;
+                // Correção espacial firme: as bordas não chegam a se tocar.
+                const correcao = sobreposicao * 0.62;
+                a.x -= ux * correcao;
+                a.y -= uy * correcao;
+                b.x += ux * correcao;
+                b.y += uy * correcao;
+                const empurrao = sobreposicao * 0.026;
+                ax -= ux * empurrao;
+                ay -= uy * empurrao;
+                b.vx += ux * empurrao;
+                b.vy += uy * empurrao;
+            } else {
+                const pesoA = Math.max(0.45, a.raio / 42);
+                const pesoB = Math.max(0.45, b.raio / 42);
+                const atracao = Math.min(0.006, (distancia - distanciaMinima) * 0.000004 * pesoA * pesoB);
+                ax += ux * atracao;
+                ay += uy * atracao;
+                b.vx -= ux * atracao * 0.72;
+                b.vy -= uy * atracao * 0.72;
+            }
+        }
+        a.vx = (a.vx + ax * dt) * 0.987;
+        a.vy = (a.vy + ay * dt) * 0.987;
+        const velocidade = Math.sqrt(a.vx * a.vx + a.vy * a.vy);
+        if (velocidade > 0.85) { a.vx = a.vx / velocidade * 0.85; a.vy = a.vy / velocidade * 0.85; }
+        a.x += a.vx * dt;
+        a.y += a.vy * dt;
+        const minX = Math.min(64, largura / 2);
+        const maxX = Math.max(minX, largura - minX);
+        const minY = a.raio + 8;
+        const maxY = Math.max(minY, altura - a.raio - 44);
+        if (a.x < minX || a.x > maxX) { a.x = Math.max(minX, Math.min(maxX, a.x)); a.vx *= -0.55; }
+        if (a.y < minY || a.y > maxY) { a.y = Math.max(minY, Math.min(maxY, a.y)); a.vy *= -0.55; }
+        a.el.style.transform = 'translate3d(' + a.x.toFixed(2) + 'px,' + a.y.toFixed(2) + 'px,0) translate(-50%,calc(-50% - 16px))';
+    }
+    respRankFrame = requestAnimationFrame(respRankAnimarMapa);
+}
+
+function respRankParticipantesLocais() {
+    const participantes = respRankLive.map((p, indice) => {
+        const cores = respRankCor(p.id);
+        return {
+            id: p.id,
+            nome: p.nome,
+            questoes: p.questoes,
+            taxa: p.taxa,
+            avatar: p.avatar,
+            atual: p.id === currentUser,
+            cor: cores[0],
+            claro: cores[1]
+        };
+    });
+    if (rankingParticiparUsuario && currentUser !== 'visitante' && !participantes.some(p => p.id === currentUser)) {
+        const registros = Object.values(progressoUsuario || {});
+        const total = registros.length;
+        const acertos = registros.filter(registro => registro && registro.acertou).length;
+        participantes.unshift({ id: currentUser, nome: currentUser, questoes: total, taxa: total ? Math.round(acertos / total * 100) : 0, avatar: avatarUsuario, atual: true });
+    }
+    return participantes.concat(RESP_RANK_DEMONSTRACAO);
 }
 
 function renderizarRankDesempenho() {
@@ -2190,44 +2498,181 @@ function renderizarRankDesempenho() {
     if (label) label.textContent = rankingParticiparUsuario ? 'Participando' : 'Desativado';
     wrap.hidden = !rankingParticiparUsuario;
     if (!rankingParticiparUsuario) {
-        board.replaceChildren();
+        if (respRankFrame) cancelAnimationFrame(respRankFrame);
+        respRankFrame = 0;
+        respRankLastFrame = 0;
+        respRankSignature = '';
+        RESP_RANK_NOS.clear();
+        const stage = document.getElementById('rank-network-stage');
+        if (stage) stage.replaceChildren();
         return;
     }
+    const participantes = respRankParticipantesLocais();
+    const assinatura = participantes.map(p => [p.id, p.questoes, p.taxa, respRankHashAvatar(p.avatar), p.atual ? 1 : 0].join(':')).join('|');
+    if (assinatura !== respRankSignature) {
+        respRankSignature = assinatura;
+        respRankAtualizarMapa(participantes);
+    }
+}
 
-    const registros = Object.values(progressoUsuario || {});
-    const total = registros.length;
-    const acertos = registros.filter(registro => registro && registro.acertou).length;
-    const taxa = total ? Math.round((acertos / total) * 100) : 0;
-    const nome = currentUser === 'visitante' ? 'Você' : currentUser;
-    const participantes = [{
-        nome: nome,
-        questoes: total,
-        taxa: taxa,
-        iniciais: (nome || 'U').slice(0, 2).toLocaleUpperCase('pt-BR'),
-        cor: '#367bc6',
-        claro: '#dcecff',
-        avatar: respNormalizarAvatar(avatarUsuario),
-        atual: true
-    }].concat(RESP_RANK_DEMONSTRACAO);
+async function respRankAtualizarParticipantes() {
+    if (respRankRequestAtivo || !rankingParticiparUsuario || document.hidden) return;
+    respRankRequestAtivo = true;
+    try {
+        const response = await fetch('/api/ranking', { cache: 'no-store' });
+        if (!response.ok) throw new Error('rank indisponível');
+        const data = await response.json();
+        const lista = Array.isArray(data.participantes) ? data.participantes : [];
+        respRankTotalReal = Math.max(lista.length, Number(data.total) || 0);
+        respRankLive = lista.filter(p => p && typeof p.id === 'string').map(p => ({
+            id: p.id,
+            nome: String(p.nome || 'Estudante').slice(0, 80),
+            questoes: Math.max(0, Number(p.questoes) || 0),
+            taxa: Math.max(0, Math.min(100, Number(p.taxa) || 0)),
+            avatar: respNormalizarAvatar(p.avatar)
+        }));
+        const statusTexto = respRankTotalReal === 1 ? '1 participante real · atualiza sozinho' : respFormatoNumero(respRankTotalReal) + ' participantes reais · atualiza sozinho';
+        respRankDefinirStatus(statusTexto, false);
+        renderizarRankDesempenho();
+    } catch (erro) {
+        respRankDefinirStatus('Sem atualização · tentando novamente', true);
+    } finally {
+        respRankRequestAtivo = false;
+    }
+}
 
-    board.innerHTML = participantes.map(participante => {
-        const tamanho = respRankTamanhoBolha(participante.questoes, participante.taxa);
-        const nomeSeguro = textoSeguro(participante.nome);
-        const detalhe = respFormatoNumero(participante.questoes) + (participante.questoes === 1 ? ' questão' : ' questões');
-        const avatar = participante.avatar
-            ? '<img src="' + textoSeguro(participante.avatar) + '" alt="Foto de ' + nomeSeguro + '" loading="lazy" decoding="async">'
-            : '<span class="rank-bubble-initial" aria-hidden="true">' + textoSeguro(participante.iniciais) + '</span>';
-        return '<article class="rank-network-node' + (participante.atual ? ' is-current' : '') + '" style="--rank-bubble-size:' + tamanho + 'px;--rank-bubble-color:' + participante.cor + ';--rank-bubble-light:' + participante.claro + '" aria-label="' + nomeSeguro + ': ' + participante.taxa + '% de acerto em ' + textoSeguro(detalhe) + (participante.atual ? ', sua conta' : ', perfil fictício de demonstração') + '">' +
-            '<div class="rank-bubble" title="' + nomeSeguro + ' · ' + participante.taxa + '% · ' + textoSeguro(detalhe) + '">' + avatar + '<span class="rank-bubble-rate">' + participante.taxa + '%</span></div>' +
-            '<span class="rank-node-name">' + nomeSeguro + (participante.atual ? ' · você' : '') + '</span>' +
-            '<span class="rank-node-count">' + textoSeguro(detalhe) + '</span></article>';
-    }).join('');
+function inicializarControlesMapaRank() {
+    const board = document.getElementById('rank-network-board');
+    const stage = document.getElementById('rank-network-stage');
+    if (!board || !stage || board.dataset.controlsBound === 'true') return;
+    board.dataset.controlsBound = 'true';
+    board.addEventListener('pointerdown', evento => {
+        if (evento.button !== 0 || evento.target.closest('.rank-map-controls')) return;
+        respRankDrag = { pointerId: evento.pointerId, x: evento.clientX, y: evento.clientY, panX: respRankPanX, panY: respRankPanY };
+        board.classList.add('is-panning');
+        try { board.setPointerCapture(evento.pointerId); } catch (e) {}
+        evento.preventDefault();
+    });
+    board.addEventListener('pointermove', evento => {
+        if (!respRankDrag || respRankDrag.pointerId !== evento.pointerId) return;
+        respRankPanX = respRankDrag.panX + evento.clientX - respRankDrag.x;
+        respRankPanY = respRankDrag.panY + evento.clientY - respRankDrag.y;
+        respRankAplicarViewport();
+        evento.preventDefault();
+    });
+    const encerrarArrasto = evento => {
+        if (!respRankDrag || (evento && respRankDrag.pointerId !== evento.pointerId)) return;
+        respRankDrag = null;
+        board.classList.remove('is-panning');
+    };
+    board.addEventListener('pointerup', encerrarArrasto);
+    board.addEventListener('pointercancel', encerrarArrasto);
+    board.addEventListener('lostpointercapture', encerrarArrasto);
+
+    // Toque com dois dedos: pan com um dedo, pinch-to-zoom com dois.
+    let respRankTouch = null;
+    const respRankDistanciaToque = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    const respRankPontoMedioToque = (t1, t2) => ({ x: (t1.clientX + t2.clientX) / 2, y: (t1.clientY + t2.clientY) / 2 });
+
+    board.addEventListener('touchstart', evento => {
+        evento.preventDefault();
+        const toques = Array.from(evento.changedTouches);
+        respRankTouch = respRankTouch || {};
+        toques.forEach(t => { respRankTouch[t.identifier] = { x: t.clientX, y: t.clientY }; });
+        const ids = Object.keys(respRankTouch);
+        if (ids.length === 2) {
+            const a = respRankTouch[ids[0]];
+            const b = respRankTouch[ids[1]];
+            respRankPinch = {
+                distanciaInicial: respRankDistanciaToque(a, b),
+                pontoMedioInicial: respRankPontoMedioToque(a, b),
+                zoomInicial: respRankZoom,
+                panXInicial: respRankPanX,
+                panYInicial: respRankPanY,
+            };
+        }
+    }, { passive: false });
+
+    board.addEventListener('touchmove', evento => {
+        evento.preventDefault();
+        if (!respRankTouch) return;
+        const toques = Array.from(evento.changedTouches);
+        toques.forEach(t => { if (respRankTouch[t.identifier] !== undefined) respRankTouch[t.identifier] = { x: t.clientX, y: t.clientY }; });
+        const ids = Object.keys(respRankTouch);
+        const pontos = ids.map(i => respRankTouch[i]);
+
+        if (pontos.length === 2 && respRankPinch) {
+            const a = pontos[0];
+            const b = pontos[1];
+            const distanciaAtual = respRankDistanciaToque(a, b);
+            const escala = distanciaAtual / Math.max(respRankPinch.distanciaInicial, 0.01);
+            const novoZoom = Math.max(0.5, Math.min(2.4, respRankPinch.zoomInicial * escala));
+            const meioAtual = respRankPontoMedioToque(a, b);
+            const deslocamento = { x: meioAtual.x - respRankPinch.pontoMedioInicial.x, y: meioAtual.y - respRankPinch.pontoMedioInicial.y };
+            // Ajusta o pan para que o zoom ocorra em torno do ponto médio dos dedos.
+            respRankPanX = respRankPinch.panXInicial + deslocamento.x - (novoZoom - respRankPinch.zoomInicial) * (meioAtual.x - respRankPinch.panXInicial) / respRankPinch.zoomInicial;
+            respRankPanY = respRankPinch.panYInicial + deslocamento.y - (novoZoom - respRankPinch.zoomInicial) * (meioAtual.y - respRankPinch.panYInicial) / respRankPinch.zoomInicial;
+            respRankZoom = novoZoom;
+            respRankAplicarViewport();
+        } else if (pontos.length === 1 && !respRankPinch) {
+            const p = pontos[0];
+            if (!respRankDrag || respRankDrag.touchId !== p.identifier) {
+                respRankDrag = { touchId: p.identifier, x: p.x, y: p.y, panX: respRankPanX, panY: respRankPanY };
+                board.classList.add('is-panning');
+            } else {
+                respRankPanX = respRankDrag.panX + p.x - respRankDrag.x;
+                respRankPanY = respRankDrag.panY + p.y - respRankDrag.y;
+                respRankAplicarViewport();
+            }
+        }
+    }, { passive: false });
+
+    board.addEventListener('touchend', evento => {
+        if (!respRankTouch) return;
+        Array.from(evento.changedTouches).forEach(t => { delete respRankTouch[t.identifier]; });
+        const ids = Object.keys(respRankTouch);
+        if (ids.length === 0) {
+            respRankTouch = null;
+            respRankPinch = null;
+            respRankDrag = null;
+            board.classList.remove('is-panning');
+        } else if (ids.length === 1) {
+            respRankPinch = null;
+            const t = respRankTouch[ids[0]];
+            respRankDrag = { touchId: ids[0], x: t.x, y: t.y, panX: respRankPanX, panY: respRankPanY };
+            board.classList.add('is-panning');
+        }
+    });
+
+    board.querySelectorAll('[data-rank-map-action]').forEach(botao => {
+        botao.addEventListener('click', () => {
+            const acao = botao.dataset.rankMapAction;
+            if (acao === 'zoom-in') respRankZoom = Math.min(2.4, Math.round((respRankZoom + 0.2) * 100) / 100);
+            if (acao === 'zoom-out') respRankZoom = Math.max(0.7, Math.round((respRankZoom - 0.2) * 100) / 100);
+            if (acao === 'fullscreen') {
+                respRankAlternarTelaCheia();
+                return;
+            }
+            respRankAplicarViewport();
+        });
+    });
+    document.addEventListener('fullscreenchange', respRankAtualizarControleTelaCheia);
+    document.addEventListener('keydown', evento => {
+        if (evento.key === 'Escape' && board.classList.contains('is-fullscreen')) {
+            board.classList.remove('is-fullscreen');
+            document.body.classList.remove('rank-map-fullscreen-open');
+            respRankAtualizarControleTelaCheia();
+        }
+    });
+    window.addEventListener('resize', respRankAplicarViewport);
+    respRankAplicarViewport();
 }
 
 function inicializarRankDesempenho() {
     const toggle = document.getElementById('rank-participation-toggle');
     if (!toggle || toggle.dataset.rankBound === 'true') return;
     toggle.dataset.rankBound = 'true';
+    inicializarControlesMapaRank();
     toggle.addEventListener('change', async () => {
         rankingParticiparUsuario = toggle.checked;
         renderizarRankDesempenho();
@@ -2238,12 +2683,41 @@ function inicializarRankDesempenho() {
         }
         const salvo = await syncDB('rankingParticipar', rankingParticiparUsuario);
         if (status) {
-            status.textContent = salvo ? 'Preferência salva nesta conta.' : 'Não foi possível sincronizar agora; a preferência segue neste dispositivo.';
+            status.textContent = salvo ? 'Preferência salva. Seu mapa está compartilhado com participantes.' : 'Não foi possível sincronizar; sua opção fica neste dispositivo até tentar novamente.';
             status.classList.toggle('is-success', salvo);
             status.classList.toggle('is-error', !salvo);
         }
+        if (rankingParticiparUsuario && salvo) await respRankAtualizarParticipantes();
     });
+    if (respRankPollTimer) clearInterval(respRankPollTimer);
+    respRankPollTimer = setInterval(respRankAtualizarParticipantes, 30000);
+    window.addEventListener('focus', respRankAtualizarParticipantes);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) respRankAtualizarParticipantes();
+    });
+    if (typeof ResizeObserver === 'function') {
+        const board = document.getElementById('rank-network-board');
+        if (board) {
+            respRankResizeObserver = new ResizeObserver(() => {
+                if (!board.clientWidth || !board.clientHeight) return;
+                const limiteX = Math.max(64, board.clientWidth - 64);
+                for (const no of RESP_RANK_NOS.values()) {
+                    no.x = Math.max(Math.min(64, board.clientWidth / 2), Math.min(limiteX, no.x));
+                    no.y = Math.max(no.raio + 8, Math.min(board.clientHeight - no.raio - 44, no.y));
+                }
+            });
+            respRankResizeObserver.observe(board);
+        }
+    }
     renderizarRankDesempenho();
+    if (rankingParticiparUsuario) {
+        respRankAtualizarParticipantes();
+        // Regrava o opt-in no backend para atualizar o índice e migrar contas
+        // que já participavam antes do mapa público passar a existir.
+        syncDB('rankingParticipar', true).then(salvo => {
+            if (salvo) respRankAtualizarParticipantes();
+        });
+    }
 }
 
 document.addEventListener('click', evento => {

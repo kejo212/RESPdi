@@ -731,6 +731,7 @@ const CAMPOS_SYNC_LEVE = [
   "leitorConcluido",
   "favoritos",
   "avatar",
+  "rankingParticipar",
 ];
 
 // A foto de perfil trafega como data URL pequena (redimensionada no cliente)
@@ -745,6 +746,100 @@ function normalizarAvatarSync(valor) {
     return null;
   }
   return valor;
+}
+
+function resumirProgressoRank(valor) {
+  const progresso =
+    valor && typeof valor === "object" && !Array.isArray(valor) ? valor : {};
+  let questoes = 0;
+  let acertos = 0;
+  for (const estado of Object.values(progresso)) {
+    if (!estado || typeof estado !== "object" || Array.isArray(estado)) continue;
+    questoes += 1;
+    if (estado.acertou === true) acertos += 1;
+  }
+  return {
+    questoes: Math.min(questoes, 100000),
+    taxa: questoes ? Math.round((acertos / questoes) * 100) : 0,
+  };
+}
+
+async function atualizarParticipanteRank(env, user, participar, progressoAtual, avatarAtual) {
+  const rankPath = `rankParticipants/${encodeURIComponent(user)}`;
+  if (!participar) return fbPut(env, rankPath, null);
+
+  const conta = await fbGet(env, `usuarios/${encodeURIComponent(user)}`);
+  if (!conta.ok) return false;
+  if (!conta.data || conta.data.status !== "aprovado") {
+    return fbPut(env, rankPath, null);
+  }
+
+  let progresso = progressoAtual;
+  let avatar = avatarAtual;
+  if (progresso === undefined || avatar === undefined) {
+    const campos = await Promise.all([
+      progresso === undefined
+        ? fbGet(env, `userdata/${encodeURIComponent(user)}/progresso`)
+        : Promise.resolve(null),
+      avatar === undefined
+        ? fbGet(env, `userdata/${encodeURIComponent(user)}/avatar`)
+        : Promise.resolve(null),
+    ]);
+    if (progresso === undefined) {
+      if (!campos[0].ok) return false;
+      progresso = campos[0].data;
+    }
+    if (avatar === undefined) {
+      if (!campos[1].ok) return false;
+      avatar = campos[1].data;
+    }
+  }
+  const foto = normalizarAvatarSync(avatar);
+  if (foto === null) return false;
+  const resumo = resumirProgressoRank(progresso);
+  return fbPut(env, rankPath, {
+    nome: String(user).slice(0, 80),
+    questoes: resumo.questoes,
+    taxa: resumo.taxa,
+    avatar: foto,
+    atualizadoEm: Date.now(),
+  });
+}
+
+async function apiRankingGet(env) {
+  const [ranking, usuarios] = await Promise.all([
+    fbGet(env, "rankParticipants"),
+    fbGet(env, "usuarios"),
+  ]);
+  if (!ranking.ok || !usuarios.ok) {
+    return json({ erro: "Não foi possível carregar o rank agora." }, 503, NO_STORE);
+  }
+  const registros =
+    ranking.data && typeof ranking.data === "object" && !Array.isArray(ranking.data)
+      ? ranking.data
+      : {};
+  const contas =
+    usuarios.data && typeof usuarios.data === "object" && !Array.isArray(usuarios.data)
+      ? usuarios.data
+      : {};
+  const participantes = [];
+  for (const [id, registro] of Object.entries(registros)) {
+    if (!registro || typeof registro !== "object" || Array.isArray(registro)) continue;
+    if (!contas[id] || contas[id].status !== "aprovado") continue;
+    const avatar = normalizarAvatarSync(registro.avatar);
+    const questoes = Number(registro.questoes);
+    const taxa = Number(registro.taxa);
+    if (avatar === null || !Number.isFinite(questoes) || !Number.isFinite(taxa)) continue;
+    participantes.push({
+      id: String(id).slice(0, 120),
+      nome: String(registro.nome || id).slice(0, 80),
+      questoes: Math.max(0, Math.min(100000, Math.floor(questoes))),
+      taxa: Math.max(0, Math.min(100, Math.round(taxa))),
+      avatar,
+    });
+  }
+  participantes.sort((a, b) => b.questoes - a.questoes || b.taxa - a.taxa);
+  return json({ participantes: participantes.slice(0, 60), total: participantes.length }, 200, NO_STORE);
 }
 
 async function apiSyncGet(env, user, url) {
@@ -821,24 +916,70 @@ async function apiSyncPost(request, env, user) {
       return json({ erro: "Foto de perfil inválida." }, 400, NO_STORE);
     }
     valor = avatar;
+  } else if (tipo === "rankingParticipar") {
+    if (typeof valor !== "boolean") {
+      return json({ erro: "Preferência de participação inválida." }, 400, NO_STORE);
+    }
+    if (valor) {
+      const conta = await fbGet(env, `usuarios/${encodeURIComponent(user)}`);
+      if (!conta.ok) {
+        return json({ erro: "Não foi possível validar a conta." }, 503, NO_STORE);
+      }
+      if (!conta.data || conta.data.status !== "aprovado") {
+        return json({ erro: "Somente contas aprovadas podem participar do rank." }, 403, NO_STORE);
+      }
+    }
   }
-  const ok = await fbPatch(env, `userdata/${encodeURIComponent(user)}`, {
-    [tipo]: valor,
-  });
+  const userPath = `userdata/${encodeURIComponent(user)}`;
+  const ok = await fbPatch(env, userPath, { [tipo]: valor });
   if (!ok) {
     return json({ erro: "Não foi possível salvar os dados." }, 502, NO_STORE);
+  }
+
+  if (tipo === "rankingParticipar") {
+    const sincronizado = await atualizarParticipanteRank(env, user, valor);
+    if (!sincronizado) {
+      return json(
+        { erro: "A preferência foi salva, mas o mapa do rank não sincronizou." },
+        502,
+        NO_STORE,
+      );
+    }
+  } else if (tipo === "progresso" || tipo === "avatar") {
+    const optIn = await fbGet(env, `${userPath}/rankingParticipar`);
+    if (!optIn.ok) {
+      return json({ erro: "Não foi possível atualizar o mapa do rank." }, 502, NO_STORE);
+    }
+    if (optIn.data === true) {
+      const sincronizado = await atualizarParticipanteRank(
+        env,
+        user,
+        true,
+        tipo === "progresso" ? valor : undefined,
+        tipo === "avatar" ? valor : undefined,
+      );
+      if (!sincronizado) {
+        return json({ erro: "Não foi possível atualizar o mapa do rank." }, 502, NO_STORE);
+      }
+    }
   }
   return json({ sucesso: true }, 200, NO_STORE);
 }
 
 async function apiReportar(request, env) {
   const dados = (await lerJson(request)) || {};
-  await fbPost(env, "reportes", {
-    id_questao: dados.id ?? "?",
-    erro: dados.motivo ?? "?",
-    usuario: dados.usuario ?? "visitante",
+  const id = String(dados.id ?? "").trim();
+  const motivo = String(dados.motivo ?? "").trim();
+  if (!id || !motivo) {
+    return json({ erro: "Informe a questão e descreva o problema." }, 400, NO_STORE);
+  }
+  const salvo = await fbPost(env, "reportes", {
+    id_questao: id.slice(0, 100),
+    erro: motivo.slice(0, 3000),
+    usuario: String(dados.usuario ?? "visitante").slice(0, 120),
     data: formatDateTime(),
   });
+  if (!salvo) return json({ erro: "Não foi possível salvar o reporte. Tente novamente." }, 502, NO_STORE);
   return json({ sucesso: true }, 200, NO_STORE);
 }
 
@@ -1585,6 +1726,7 @@ async function rotearApi(request, env, url, ctx) {
   if (path === "/api/login" && method === "POST") return apiLogin(request, env);
   if (path === "/api/cadastro" && method === "POST") return apiCadastro(request, env);
   if (path === "/api/config" && method === "GET") return apiConfig(env);
+  if (path === "/api/ranking" && method === "GET") return apiRankingGet(env);
 
   if (path === "/api/admin/pendentes" && method === "GET") {
     return apiAdminPendentes(env);

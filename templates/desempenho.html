@@ -4,8 +4,20 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RESPdi — Meu desempenho</title>
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://respdi-pages.pages.dev/desempenho">
+    <meta property="og:title" content="RESPdi — Meu desempenho">
+    <meta property="og:description" content="Acompanhe seus registros reais de resolução e participe do mapa de estudos.">
+    <meta property="og:image" content="https://respdi-pages.pages.dev/static/home/hero-study.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:site_name" content="RESPdi">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="RESPdi — Meu desempenho">
+    <meta name="twitter:description" content="Acompanhe seus registros reais de resolução e participe do mapa de estudos.">
+    <meta name="twitter:image" content="https://respdi-pages.pages.dev/static/home/hero-study.jpg">
     <link rel="icon" type="image/png" href="/static/favicon.png">
-    <link rel="stylesheet" href="/static/notion-theme.css?v=20261229-23">
+    <link rel="stylesheet" href="/static/notion-theme.css?v=20261229-30">
 </head>
 <body class="page-performance">
     {% include 'sidebar.html' %}
@@ -21,8 +33,7 @@
                 <div class="rank-participation-copy">
                     <span class="rank-eyebrow">Comunidade de estudos</span>
                     <h2 id="rank-title">Participar do rank</h2>
-                    <p>Sua participação fica salva nesta conta; esta prévia não publica seus dados para outras contas.</p>
-                    <span class="rank-demo-note">A rede abaixo usa participantes fictícios para demonstrar o visual.</span>
+                    <p>Ao participar, seu usuário, foto, questões respondidas e taxa de acerto ficam públicos no mapa. Você pode sair do rank quando quiser.</p>
                     <span id="rank-save-status" class="rank-save-status" role="status" aria-live="polite"></span>
                 </div>
                 <label class="switch rank-participation-switch">
@@ -34,12 +45,23 @@
                     <div class="rank-network-heading">
                         <div>
                             <h3>Mapa de estudos</h3>
-                            <p>Cada bolha combina taxa de acerto e volume de questões.</p>
                         </div>
-                        <span class="rank-demo-pill"><span aria-hidden="true"></span> Prévia demonstrativa</span>
                     </div>
-                    <div id="rank-network-board" class="rank-network-board" aria-label="Prévia do rank de estudantes" aria-live="polite"></div>
-                    <p class="rank-network-legend">Bolhas maiores indicam mais questões respondidas e melhor taxa de acerto. Os demais perfis são fictícios.</p>
+                    <div id="rank-network-board" class="rank-network-board" aria-label="Mapa vivo de participantes do rank" aria-live="polite">
+                        <div id="rank-network-stage" class="rank-network-stage"></div>
+                        <div class="rank-map-controls" role="group" aria-label="Controles do mapa">
+                            <button type="button" class="rank-map-control" data-rank-map-action="zoom-in" aria-label="Aumentar mapa" title="Aumentar">
+                                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
+                            </button>
+                            <button type="button" class="rank-map-control" data-rank-map-action="zoom-out" aria-label="Diminuir mapa" title="Diminuir">
+                                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/></svg>
+                            </button>
+                            <button type="button" class="rank-map-control rank-map-fullscreen" data-rank-map-action="fullscreen" aria-label="Abrir mapa em tela cheia" title="Tela cheia">
+                                <svg class="rank-fullscreen-expand" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>
+                                <svg class="rank-fullscreen-exit" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </section>
 
@@ -91,6 +113,6 @@
         </div>
     </main>
 
-    <script src="/static/app.js?v=20261229-23"></script>
+    <script src="/static/app.js?v=20261229-32"></script>
 </body>
 </html>
