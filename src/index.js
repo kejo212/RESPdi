@@ -25,8 +25,9 @@ const CAMPOS_QUESTAO = `
   qid, materia, assunto, subassunto, enunciado, alternativas,
   gabarito, metadados, tem_video, tipo, anulada
 `;
+const CAMPOS_QUESTAO_COM_RESOLUCAO = `${CAMPOS_QUESTAO}, comentario`;
 
-const JSON_QUESTAO = `json_object(
+const JSON_QUESTAO_CAMPOS = `
   'id', CAST(qid AS TEXT),
   'temas_dinamicos', json_array(materia, assunto, subassunto),
   'enunciado', enunciado,
@@ -35,8 +36,17 @@ const JSON_QUESTAO = `json_object(
   'metadados', json(metadados),
   'tem_video', json(CASE WHEN tem_video THEN 'true' ELSE 'false' END),
   'tipo_questao', tipo,
-  'anulada', json(CASE WHEN anulada THEN 'true' ELSE 'false' END)
-)`;
+  'anulada', json(CASE WHEN anulada THEN 'true' ELSE 'false' END)`;
+
+function jsonObjetoQuestao(incluirResolucao) {
+  const resolucao = incluirResolucao
+    ? ",\n  'comentario', COALESCE(comentario, '')"
+    : "";
+  return `json_object(${JSON_QUESTAO_CAMPOS}${resolucao}\n)`;
+}
+
+const JSON_QUESTAO = jsonObjetoQuestao(false);
+const JSON_QUESTAO_COM_RESOLUCAO = jsonObjetoQuestao(true);
 const GOOGLE_DRIVE_API_URL = "https://www.googleapis.com/drive/v3/files";
 const DEFAULT_DRIVE_FOLDER_ID = "13tBBSrXMsu2NGW0jCSvrzIE9epV-Bw47";
 
@@ -120,6 +130,54 @@ function colunaBuscaSql(coluna) {
 
 const BUSCA_ENUNCIADO = colunaBuscaSql("enunciado");
 const BUSCA_COMENTARIO = colunaBuscaSql("comentario");
+
+function base64DecodeBin(texto) {
+  try {
+    const bin = atob(texto);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return bytes.buffer;
+  } catch {
+    return null;
+  }
+}
+
+function binParaHex(bytes) {
+  const u = new Uint8Array(bytes);
+  let out = "";
+  for (let i = 0; i < u.length; i += 1) out += u[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+async function senhaConfere(armazenada, informada) {
+  const s = String(armazenada ?? "");
+  const p = String(informada ?? "");
+  if (!s.startsWith("pbkdf2$")) return safeEqual(s, p);
+  const partes = s.split("$");
+  if (partes.length !== 4) return safeEqual(s, p);
+  const iteracoes = Number(partes[1]);
+  const salt = base64DecodeBin(partes[2]);
+  const alvo = base64DecodeBin(partes[3]);
+  if (!salt || !alvo || !Number.isFinite(iteracoes) || iteracoes <= 0) return false;
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      "raw",
+      enc.encode(p),
+      { name: "PBKDF2" },
+      false,
+      ["deriveBits"],
+    );
+    const bits = await crypto.subtle.deriveBits(
+      { name: "PBKDF2", salt, iterations: iteracoes, hash: "SHA-256" },
+      key,
+      new Uint8Array(alvo).byteLength * 8,
+    );
+    return safeEqual(binParaHex(bits), binParaHex(alvo));
+  } catch {
+    return false;
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Firebase                                                            */
@@ -252,7 +310,7 @@ async function apiLogin(request, env) {
   const senha = String(dados.password ?? "");
   const info = Object.prototype.hasOwnProperty.call(db, user) ? db[user] : null;
 
-  if (info && typeof info === "object" && String(info.senha ?? "") === senha) {
+  if (info && typeof info === "object" && (await senhaConfere(info.senha, senha))) {
     if (info.status === "pendente") {
       return json({ erro: "Cadastro em análise pelo Davi." }, 403, NO_STORE);
     }
@@ -426,7 +484,7 @@ async function apiAdminCodigoCadastro(request, env) {
   if (
     admin.status !== "aprovado" ||
     !senhaCorreta ||
-    !safeEqual(senhaInformada, senhaCorreta)
+    !(await senhaConfere(senhaCorreta, senhaInformada))
   ) {
     return json(
       { erro: "Confirme a senha do administrador para continuar." },
@@ -539,66 +597,185 @@ async function apiAdminReportes(env) {
 /* Sincronização do usuário                                            */
 /* ------------------------------------------------------------------ */
 
-function coletarIdsQuestoes(valor, ids) {
-  if (Array.isArray(valor)) {
-    for (const filho of valor) coletarIdsQuestoes(filho, ids);
-    return;
+// As coleções guardam apenas os IDs das questões no Firebase. O conteúdo
+// completo (com resolução) é carregado sob demanda pelo D1 quando a coleção é
+// aberta. Isso evita cópias enormes e desatualizadas no sync do usuário.
+const CAMPOS_SYNC_COLECOES = ["cadernos", "listas", "simulados"];
+
+function limparFiltroSnapshot(filtro) {
+  if (!filtro || typeof filtro !== "object" || Array.isArray(filtro)) {
+    return filtro;
   }
-  if (!valor || typeof valor !== "object") return;
-  const id = valor.id != null ? String(valor.id) : "";
-  if (
-    /^\d+$/.test(id) &&
-    "enunciado" in valor &&
-    ("alternativas" in valor || "gabarito_letra" in valor)
-  ) {
-    ids.add(id);
-  }
-  for (const filho of Object.values(valor)) coletarIdsQuestoes(filho, ids);
+  if (!("feitas_ids" in filtro) && !("erradas_ids" in filtro)) return filtro;
+  const copia = { ...filtro };
+  delete copia.feitas_ids;
+  delete copia.erradas_ids;
+  return copia;
 }
 
-function removerComentarios(valor, existentes) {
-  if (Array.isArray(valor)) {
-    for (const filho of valor) removerComentarios(filho, existentes);
-    return;
+function compactarItemColecao(item) {
+  if (!item || typeof item !== "object" || Array.isArray(item)) {
+    return { item, mudou: false };
   }
-  if (!valor || typeof valor !== "object") return;
-  const id = valor.id != null ? String(valor.id) : "";
-  if (
-    existentes.has(id) &&
-    "enunciado" in valor &&
-    ("alternativas" in valor || "gabarito_letra" in valor)
-  ) {
-    delete valor.comentario;
+  const original = Array.isArray(item.questoes) ? item.questoes : [];
+  const ids = [];
+  let mudou = !Array.isArray(item.questoes);
+  for (const questao of original) {
+    let id = "";
+    if (typeof questao === "string" || typeof questao === "number") {
+      id = String(questao);
+    } else if (questao && typeof questao === "object" && questao.id != null) {
+      id = String(questao.id);
+      mudou = true;
+    } else {
+      mudou = true;
+    }
+    if (id) ids.push(id);
   }
-  for (const filho of Object.values(valor)) removerComentarios(filho, existentes);
+  if (ids.length !== original.length) mudou = true;
+  const filtroLimpo = limparFiltroSnapshot(item.filtro);
+  if (filtroLimpo !== item.filtro) mudou = true;
+  if (!mudou) return { item, mudou: false };
+  const proximo = { ...item, questoes: ids };
+  if ("filtro" in item) proximo.filtro = filtroLimpo;
+  return { item: proximo, mudou: true };
 }
 
-async function buscarIdsExistentes(env, ids) {
-  const numeros = [...ids]
-    .map((id) => Number.parseInt(id, 10))
-    .filter((id) => Number.isFinite(id));
-  if (numeros.length === 0) return new Set();
+function compactarHistorico(lista) {
+  if (!Array.isArray(lista)) return { lista, mudou: false };
+  let mudou = false;
+  const compacta = lista.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    const configLimpa = limparFiltroSnapshot(item.config);
+    if (configLimpa !== item.config) {
+      mudou = true;
+      return { ...item, config: configLimpa };
+    }
+    return item;
+  });
+  return { lista: mudou ? compacta : lista, mudou };
+}
 
-  const row = await env.DB.prepare(
-    "SELECT json_group_array(qid) AS ids FROM questions " +
-      "WHERE qid IN (SELECT CAST(value AS INTEGER) FROM json_each(?))",
-  )
-    .bind(JSON.stringify(numeros))
-    .first();
+function compactarListaColecoes(lista) {
+  if (!Array.isArray(lista)) return { lista, mudou: false };
+  let mudou = false;
+  const compacta = lista.map((item) => {
+    const resultado = compactarItemColecao(item);
+    if (resultado.mudou) mudou = true;
+    return resultado.item;
+  });
+  return { lista: mudou ? compacta : lista, mudou };
+}
 
-  const existentes = new Set();
-  if (row && row.ids) {
-    try {
-      for (const id of JSON.parse(row.ids)) existentes.add(String(id));
-    } catch (err) {
-      console.error("Falha ao interpretar IDs existentes", err);
+function compactarFavoritos(lista) {
+  if (!Array.isArray(lista)) return { lista, mudou: false };
+  let mudou = false;
+  const compacta = [];
+  for (const item of lista) {
+    let id = "";
+    if (typeof item === "string" || typeof item === "number") {
+      id = String(item);
+      mudou = true;
+    } else if (item && typeof item === "object" && item.id != null) {
+      id = String(item.id);
+      if (Object.keys(item).some((chave) => chave !== "id")) mudou = true;
+    } else {
+      mudou = true;
+      continue;
+    }
+    if (id) compacta.push({ id });
+  }
+  if (compacta.length !== lista.length) mudou = true;
+  return { lista: mudou ? compacta : lista, mudou };
+}
+
+function compactarDadosSync(dados) {
+  const resultado = { ...dados };
+  const campos = {};
+  let mudou = false;
+
+  for (const campo of CAMPOS_SYNC_COLECOES) {
+    if (!(campo in resultado)) continue;
+    const compacto = compactarListaColecoes(resultado[campo]);
+    if (compacto.mudou) {
+      resultado[campo] = compacto.lista;
+      campos[campo] = compacto.lista;
+      mudou = true;
     }
   }
-  return existentes;
+  if ("favoritos" in resultado) {
+    const compacto = compactarFavoritos(resultado.favoritos);
+    if (compacto.mudou) {
+      resultado.favoritos = compacto.lista;
+      campos.favoritos = compacto.lista;
+      mudou = true;
+    }
+  }
+  if ("historico" in resultado) {
+    const compacto = compactarHistorico(resultado.historico);
+    if (compacto.mudou) {
+      resultado.historico = compacto.lista;
+      campos.historico = compacto.lista;
+      mudou = true;
+    }
+  }
+  return { dados: resultado, campos, mudou };
 }
 
-async function apiSyncGet(env, user) {
-  const resposta = await fbGet(env, `userdata/${encodeURIComponent(user)}`);
+const CAMPOS_SYNC_LEVE = [
+  "progresso",
+  "tentativas",
+  "historico",
+  "agenda",
+  "anotacoes",
+  "leitorConcluido",
+  "favoritos",
+  "avatar",
+];
+
+// A foto de perfil trafega como data URL pequena (redimensionada no cliente)
+// e precisa caber com folga no limite de payload do Firebase.
+const AVATAR_MAX_CHARS = 400000;
+const AVATAR_DATA_URL_RE = /^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+function normalizarAvatarSync(valor) {
+  if (valor === "" || valor == null) return "";
+  if (typeof valor !== "string") return null;
+  if (valor.length > AVATAR_MAX_CHARS || !AVATAR_DATA_URL_RE.test(valor)) {
+    return null;
+  }
+  return valor;
+}
+
+async function apiSyncGet(env, user, url) {
+  const escopo = url ? url.searchParams.get("escopo") : "";
+  const basePath = `userdata/${encodeURIComponent(user)}`;
+
+  if (escopo === "leve") {
+    // Lê apenas os nós leves em paralelo, evitando baixar megabytes de coleções
+    // quando a página precisa só de estatísticas, histórico ou favoritos.
+    const resultados = await Promise.all(
+      CAMPOS_SYNC_LEVE.map(async (campo) => ({
+        campo,
+        resposta: await fbGet(env, `${basePath}/${campo}`),
+      })),
+    );
+    if (resultados.some((item) => !item.resposta.ok)) {
+      return json(
+        { erro: "Não foi possível carregar os dados da conta." },
+        503,
+        NO_STORE,
+      );
+    }
+    const bruto = {};
+    for (const { campo, resposta } of resultados) {
+      if (resposta.data != null) bruto[campo] = resposta.data;
+    }
+    const { dados } = compactarDadosSync(bruto);
+    return json(dados, 200, NO_STORE);
+  }
+
+  const resposta = await fbGet(env, basePath);
   if (!resposta.ok) {
     return json(
       { erro: "Não foi possível carregar os dados da conta." },
@@ -606,20 +783,15 @@ async function apiSyncGet(env, user) {
       NO_STORE,
     );
   }
-  const dados =
-    resposta.data && typeof resposta.data === "object" ? resposta.data : {};
+  const bruto =
+    resposta.data &&
+    typeof resposta.data === "object" &&
+    !Array.isArray(resposta.data)
+      ? resposta.data
+      : {};
 
-  const ids = new Set();
-  coletarIdsQuestoes(dados, ids);
-  if (ids.size > 0) {
-    try {
-      const existentes = await buscarIdsExistentes(env, ids);
-      removerComentarios(dados, existentes);
-    } catch (err) {
-      // Em falha do D1, devolve os dados como estão em vez de perder a sessão.
-      console.error("Falha ao remover comentários do sync", err);
-    }
-  }
+  // Compacta apenas a resposta HTTP; não reescreve o Firebase em requisições GET.
+  const { dados } = compactarDadosSync(bruto);
   return json(dados, 200, NO_STORE);
 }
 
@@ -636,8 +808,22 @@ async function apiSyncPost(request, env, user) {
   ) {
     return json({ erro: "Tipo de dado inválido." }, 400, NO_STORE);
   }
+  let valor = dados.dados;
+  if (CAMPOS_SYNC_COLECOES.includes(tipo)) {
+    valor = compactarListaColecoes(valor).lista;
+  } else if (tipo === "favoritos") {
+    valor = compactarFavoritos(valor).lista;
+  } else if (tipo === "historico") {
+    valor = compactarHistorico(valor).lista;
+  } else if (tipo === "avatar") {
+    const avatar = normalizarAvatarSync(valor);
+    if (avatar === null) {
+      return json({ erro: "Foto de perfil inválida." }, 400, NO_STORE);
+    }
+    valor = avatar;
+  }
   const ok = await fbPatch(env, `userdata/${encodeURIComponent(user)}`, {
-    [tipo]: dados.dados,
+    [tipo]: valor,
   });
   if (!ok) {
     return json({ erro: "Não foi possível salvar os dados." }, 502, NO_STORE);
@@ -805,6 +991,12 @@ async function apiQuestoes(request, env) {
     let limite = Number.parseInt(body.limite, 10) || 20;
     limite = Math.min(Math.max(limite, 1), MAX_LIMIT);
     const offset = (pagina - 1) * limite;
+    const somenteTotal = body.somente_total === true;
+    const somenteIds = !somenteTotal && body.somente_ids === true;
+    const incluirResolucao =
+      !somenteTotal &&
+      !somenteIds &&
+      (body.incluir_comentario === true || body.incluir_resolucao === true);
 
     let total = null;
     if (!where.temFiltro) {
@@ -817,23 +1009,20 @@ async function apiQuestoes(request, env) {
       if (meta) total = Number.parseInt(meta.value, 10);
     }
 
-    const paginaSql = `
-      SELECT json_group_array(${JSON_QUESTAO}) AS questoes
-      FROM (
-        SELECT ${CAMPOS_QUESTAO}
-        FROM questions${where.sql}
-        ORDER BY qid
-        LIMIT ? OFFSET ?
-      )`;
-
-    const paginaPorIdsSql = `
-      SELECT json_group_array(${JSON_QUESTAO}) AS questoes
-      FROM (
-        SELECT ${CAMPOS_QUESTAO}
-        FROM questions
-        WHERE qid IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
-        ORDER BY qid
-      )`;
+    if (somenteTotal) {
+      if (total == null) {
+        const contagem = await env.DB.prepare(
+          `SELECT COUNT(*) AS total FROM questions${where.sql}`,
+        )
+          .bind(...where.params)
+          .first();
+        total = contagem ? Number(contagem.total) : 0;
+      }
+      return new Response(`{"total":${Number(total) || 0},"questoes":[]}`, {
+        status: 200,
+        headers: { ...JSON_HEADERS, ...NO_STORE },
+      });
+    }
 
     const parseIds = (valor) => {
       try {
@@ -844,8 +1033,83 @@ async function apiQuestoes(request, env) {
       }
     };
 
+    if (somenteIds) {
+      let ids;
+      if (total == null) {
+        const paginaIds = await env.DB.prepare(`
+          SELECT json_group_array(qid) AS ids, MAX(total) AS total
+          FROM (
+            SELECT qid, COUNT(*) OVER() AS total
+            FROM questions${where.sql}
+            ORDER BY qid
+            LIMIT ? OFFSET ?
+          )`)
+          .bind(...where.params, limite, offset)
+          .first();
+        ids = parseIds(paginaIds && paginaIds.ids);
+        if (paginaIds && paginaIds.total != null) {
+          total = Number(paginaIds.total);
+        }
+      } else {
+        const paginaIds = await env.DB.prepare(`
+          SELECT json_group_array(qid) AS ids
+          FROM (
+            SELECT qid
+            FROM questions${where.sql}
+            ORDER BY qid
+            LIMIT ? OFFSET ?
+          )`)
+          .bind(...where.params, limite, offset)
+          .first();
+        ids = parseIds(paginaIds && paginaIds.ids);
+      }
+      if (total == null) {
+        const contagem = await env.DB.prepare(
+          `SELECT COUNT(*) AS total FROM questions${where.sql}`,
+        )
+          .bind(...where.params)
+          .first();
+        total = contagem ? Number(contagem.total) : 0;
+      }
+      return new Response(
+        `{"total":${Number(total) || 0},"ids":${JSON.stringify(ids.map(String))}}`,
+        {
+          status: 200,
+          headers: { ...JSON_HEADERS, ...NO_STORE },
+        },
+      );
+    }
+
+    const jsonQuestao = incluirResolucao
+      ? JSON_QUESTAO_COM_RESOLUCAO
+      : JSON_QUESTAO;
+    const camposQuestao = incluirResolucao
+      ? CAMPOS_QUESTAO_COM_RESOLUCAO
+      : CAMPOS_QUESTAO;
+    // Com resolução, cada linha pode ser bem maior; acima de 50 questões
+    // buscamos linha a linha para nunca ultrapassar o limite de 2 MB por célula.
+    const blocoQuestoes = incluirResolucao ? 50 : CHUNK_SIZE;
+
+    const paginaSql = `
+      SELECT json_group_array(${jsonQuestao}) AS questoes
+      FROM (
+        SELECT ${camposQuestao}
+        FROM questions${where.sql}
+        ORDER BY qid
+        LIMIT ? OFFSET ?
+      )`;
+
+    const paginaPorIdsSql = `
+      SELECT json_group_array(${jsonQuestao}) AS questoes
+      FROM (
+        SELECT ${camposQuestao}
+        FROM questions
+        WHERE qid IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
+        ORDER BY qid
+      )`;
+
     let questoes;
-    if (limite <= CHUNK_SIZE) {
+    if (limite <= blocoQuestoes) {
       if (total == null) {
         const contagem = await env.DB.prepare(
           `SELECT COUNT(*) AS total FROM questions${where.sql}`,
@@ -858,6 +1122,69 @@ async function apiQuestoes(request, env) {
         .bind(...where.params, limite, offset)
         .first();
       questoes = resultado && resultado.questoes ? resultado.questoes : "[]";
+    } else if (incluirResolucao) {
+      let ids;
+      if (total == null) {
+        const paginaIds = await env.DB.prepare(`
+          SELECT json_group_array(qid) AS ids, MAX(total) AS total
+          FROM (
+            SELECT qid, COUNT(*) OVER() AS total
+            FROM questions${where.sql}
+            ORDER BY qid
+            LIMIT ? OFFSET ?
+          )`)
+          .bind(...where.params, limite, offset)
+          .first();
+        ids = parseIds(paginaIds && paginaIds.ids);
+        if (paginaIds && paginaIds.total != null) {
+          total = Number(paginaIds.total);
+        }
+      } else {
+        const paginaIds = await env.DB.prepare(`
+          SELECT json_group_array(qid) AS ids
+          FROM (
+            SELECT qid
+            FROM questions${where.sql}
+            ORDER BY qid
+            LIMIT ? OFFSET ?
+          )`)
+          .bind(...where.params, limite, offset)
+          .first();
+        ids = parseIds(paginaIds && paginaIds.ids);
+      }
+
+      if (total == null) {
+        const contagem = await env.DB.prepare(
+          `SELECT COUNT(*) AS total FROM questions${where.sql}`,
+        )
+          .bind(...where.params)
+          .first();
+        total = contagem ? Number(contagem.total) : 0;
+      }
+
+      if (ids.length === 0) {
+        questoes = "[]";
+      } else {
+        const statements = [];
+        for (let i = 0; i < ids.length; i += 500) {
+          statements.push(
+            env.DB.prepare(
+              `SELECT ${JSON_QUESTAO_COM_RESOLUCAO} AS questao FROM questions ` +
+                "WHERE qid IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) ORDER BY qid",
+            ).bind(JSON.stringify(ids.slice(i, i + 500))),
+          );
+        }
+        const resultados = await env.DB.batch(statements);
+        const partes = [];
+        for (const resultado of resultados) {
+          for (const linha of resultado?.results || []) {
+            if (linha && typeof linha.questao === "string") {
+              partes.push(linha.questao);
+            }
+          }
+        }
+        questoes = `[${partes.join(",")}]`;
+      }
     } else {
       // Para páginas grandes, primeiro buscamos apenas os IDs da página (uma
       // varredura) e depois carregamos as linhas pela chave primária. Repetir
@@ -905,10 +1232,10 @@ async function apiQuestoes(request, env) {
         questoes = "[]";
       } else {
         const statements = [];
-        for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+        for (let i = 0; i < ids.length; i += blocoQuestoes) {
           statements.push(
             env.DB.prepare(paginaPorIdsSql).bind(
-              JSON.stringify(ids.slice(i, i + CHUNK_SIZE)),
+              JSON.stringify(ids.slice(i, i + blocoQuestoes)),
             ),
           );
         }
@@ -941,6 +1268,76 @@ async function apiQuestoes(request, env) {
       200,
       NO_STORE,
     );
+  }
+}
+
+async function apiQuestoesPorIds(request, env) {
+  const body = (await lerJson(request)) || {};
+  const ids = [];
+  const vistos = new Set();
+  for (const valor of Array.isArray(body.ids) ? body.ids : []) {
+    const id = String(valor ?? "").trim();
+    if (!/^\d+$/.test(id) || vistos.has(id)) continue;
+    vistos.add(id);
+    ids.push(id);
+    if (ids.length >= 4000) break;
+  }
+  if (ids.length === 0) return json({ questoes: [] }, 200, NO_STORE);
+
+  try {
+    const blocos = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      const bloco = ids.slice(i, i + 500).map((id) => Number.parseInt(id, 10));
+      blocos.push(
+        env.DB.prepare(
+          `SELECT CAST(qid AS TEXT) AS id, ${JSON_QUESTAO_COM_RESOLUCAO} AS questao ` +
+            "FROM questions WHERE qid IN (SELECT value FROM json_each(?))",
+        ).bind(JSON.stringify(bloco)),
+      );
+    }
+    const resultados = await env.DB.batch(blocos);
+    const porId = new Map();
+    for (const resultado of resultados) {
+      for (const linha of resultado?.results || []) {
+        if (!linha || linha.id == null || !linha.questao) continue;
+        porId.set(String(linha.id), linha.questao);
+      }
+    }
+    const partes = ids.map((id) => porId.get(id)).filter(Boolean);
+    return new Response(`{"questoes":[${partes.join(",")}]}`, {
+      status: 200,
+      headers: { ...JSON_HEADERS, ...NO_STORE },
+    });
+  } catch (err) {
+    console.error("apiQuestoesPorIds", err);
+    return json(
+      { questoes: [], erro_interno: err instanceof Error ? err.message : String(err) },
+      500,
+      NO_STORE,
+    );
+  }
+}
+
+async function apiQuestaoPorId(env, questaoId) {
+  const id = Number.parseInt(questaoId, 10);
+  if (!Number.isFinite(id)) {
+    return json({ erro: "Questão não encontrada." }, 404, NO_STORE);
+  }
+  const row = await env.DB.prepare(
+    `SELECT ${JSON_QUESTAO_COM_RESOLUCAO} AS questao FROM questions WHERE qid = ?`,
+  )
+    .bind(id)
+    .first();
+  if (!row || !row.questao) {
+    return json({ erro: "Questão não encontrada." }, 404, NO_STORE);
+  }
+  try {
+    const questao =
+      typeof row.questao === "string" ? JSON.parse(row.questao) : row.questao;
+    return json(questao, 200, NO_STORE);
+  } catch (err) {
+    console.error("apiQuestaoPorId", err);
+    return json({ erro: "Questão não encontrada." }, 500, NO_STORE);
   }
 }
 
@@ -980,6 +1377,84 @@ async function apiQuestaoResolucao(env, questaoId) {
 /* Google Drive                                                        */
 /* ------------------------------------------------------------------ */
 
+async function apiMateriaisDriveHtml(env, url) {
+  const apiKey = String(env.GOOGLE_DRIVE_API_KEY || "").trim();
+  if (!apiKey) return new Response("Biblioteca não configurada.", { status: 503 });
+  const fileId = String(url.searchParams.get("id") || "").trim();
+  const resourceKey = String(url.searchParams.get("resourceKey") || "").trim();
+  if (!fileId || fileId.length > 200 || !/^[A-Za-z0-9_-]+$/.test(fileId)) {
+    return new Response("Identificador de arquivo inválido.", { status: 400 });
+  }
+  if (resourceKey && !/^[A-Za-z0-9_-]+$/.test(resourceKey)) {
+    return new Response("Chave de recurso inválida.", { status: 400 });
+  }
+  const apiUrl = new URL(`${GOOGLE_DRIVE_API_URL}/${encodeURIComponent(fileId)}`);
+  apiUrl.searchParams.set("alt", "media");
+  apiUrl.searchParams.set("key", apiKey);
+  const headers = { Accept: "text/html,application/xhtml+xml" };
+  if (resourceKey) headers["X-Goog-Drive-Resource-Keys"] = `${fileId}/${resourceKey}`;
+  let resposta;
+  try {
+    resposta = await fetchComTimeout(apiUrl.toString(), { headers }, 20000);
+  } catch {
+    return new Response("Não foi possível carregar a apostila.", { status: 502 });
+  }
+  if (!resposta.ok) {
+    return new Response("O Google Drive não permitiu abrir esta apostila.", {
+      status: resposta.status === 404 ? 404 : 502,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+  return new Response(resposta.body, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "private, max-age=60",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; img-src data: https:; style-src 'unsafe-inline' https:; font-src data: https:; media-src https:; frame-src https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+    },
+  });
+}
+
+async function apiMateriaisDriveTexto(env, url) {
+  const apiKey = String(env.GOOGLE_DRIVE_API_KEY || "").trim();
+  if (!apiKey) return new Response("Biblioteca não configurada.", { status: 503 });
+  const fileId = String(url.searchParams.get("id") || "").trim();
+  const resourceKey = String(url.searchParams.get("resourceKey") || "").trim();
+  if (!fileId || fileId.length > 200 || !/^[A-Za-z0-9_-]+$/.test(fileId)) {
+    return new Response("Identificador de arquivo inválido.", { status: 400 });
+  }
+  if (resourceKey && !/^[A-Za-z0-9_-]+$/.test(resourceKey)) {
+    return new Response("Chave de recurso inválida.", { status: 400 });
+  }
+  const apiUrl = new URL(`${GOOGLE_DRIVE_API_URL}/${encodeURIComponent(fileId)}`);
+  apiUrl.searchParams.set("alt", "media");
+  apiUrl.searchParams.set("key", apiKey);
+  const headers = { Accept: "text/plain,text/*;q=0.9,*/*;q=0.1" };
+  if (resourceKey) headers["X-Goog-Drive-Resource-Keys"] = `${fileId}/${resourceKey}`;
+  let resposta;
+  try {
+    resposta = await fetchComTimeout(apiUrl.toString(), { headers }, 20000);
+  } catch {
+    return new Response("Não foi possível carregar o arquivo.", { status: 502 });
+  }
+  if (!resposta.ok) {
+    return new Response("O Google Drive não permitiu abrir este arquivo.", {
+      status: resposta.status === 404 ? 404 : 502,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+  return new Response(resposta.body, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "private, max-age=60",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'",
+    },
+  });
+}
+
 async function apiMateriaisDrive(env, url) {
   const apiKey = String(env.GOOGLE_DRIVE_API_KEY || "").trim();
   if (!apiKey) {
@@ -1009,7 +1484,7 @@ async function apiMateriaisDrive(env, url) {
     supportsAllDrives: "true",
     includeItemsFromAllDrives: "true",
     fields:
-      "nextPageToken,files(id,name,mimeType,modifiedTime,size,thumbnailLink,resourceKey)",
+      "nextPageToken,files(id,name,mimeType,modifiedTime,size,thumbnailLink,resourceKey,shortcutDetails(targetId,targetMimeType,targetResourceKey))",
   });
 
   const pageToken = String(url.searchParams.get("pageToken") || "").trim();
@@ -1078,6 +1553,13 @@ async function apiMateriaisDrive(env, url) {
     size: arquivo.size ?? null,
     thumbnailLink: arquivo.thumbnailLink ?? null,
     resourceKey: arquivo.resourceKey ?? null,
+    shortcutDetails: arquivo.shortcutDetails
+      ? {
+          targetId: arquivo.shortcutDetails.targetId ?? null,
+          targetMimeType: arquivo.shortcutDetails.targetMimeType ?? null,
+          targetResourceKey: arquivo.shortcutDetails.targetResourceKey ?? null,
+        }
+      : null,
   }));
 
   return json(
@@ -1096,7 +1578,7 @@ async function apiMateriaisDrive(env, url) {
 /* Roteamento                                                          */
 /* ------------------------------------------------------------------ */
 
-async function rotearApi(request, env, url) {
+async function rotearApi(request, env, url, ctx) {
   const path = url.pathname;
   const method = request.method;
 
@@ -1138,7 +1620,7 @@ async function rotearApi(request, env, url) {
       return json({ erro: "Usuário inválido." }, 400, NO_STORE);
     }
     return method === "GET"
-      ? apiSyncGet(env, user)
+      ? apiSyncGet(env, user, url)
       : apiSyncPost(request, env, user);
   }
 
@@ -1156,6 +1638,21 @@ async function rotearApi(request, env, url) {
     );
   }
   if (path === "/api/questoes" && method === "POST") return apiQuestoes(request, env);
+  if (path === "/api/questoes/por-ids" && method === "POST") {
+    return apiQuestoesPorIds(request, env);
+  }
+  if (path.startsWith("/api/questoes/") && method === "GET") {
+    return apiQuestaoPorId(
+      env,
+      decodeURIComponent(path.slice("/api/questoes/".length)),
+    );
+  }
+  if (path === "/api/materiais/drive/html" && method === "GET") {
+    return apiMateriaisDriveHtml(env, url);
+  }
+  if (path === "/api/materiais/drive/text" && method === "GET") {
+    return apiMateriaisDriveTexto(env, url);
+  }
   if (path === "/api/materiais/drive" && method === "GET") {
     return apiMateriaisDrive(env, url);
   }
@@ -1164,11 +1661,24 @@ async function rotearApi(request, env, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    if (url.pathname === "/catalogo") {
-      return Response.redirect(new URL("/dashboard", url).toString(), 302);
+    const redirecionamentos = {
+      "/catalogo": "/questoes",
+      "/cadernos": "/colecoes",
+      "/listas": "/colecoes",
+      "/favoritos": "/colecoes",
+      "/estudos": "/dashboard",
+      "/cursos": "/questoes",
+      "/ranking": "/desempenho",
+      "/ajuda": "/dashboard",
+    };
+    if (Object.prototype.hasOwnProperty.call(redirecionamentos, url.pathname)) {
+      return Response.redirect(
+        new URL(redirecionamentos[url.pathname], url).toString(),
+        302,
+      );
     }
 
     // O Assets redireciona /arquivo.html para /arquivo. O Google exige o
@@ -1190,7 +1700,7 @@ export default {
 
     if (url.pathname.startsWith("/api/")) {
       try {
-        return await rotearApi(request, env, url);
+        return await rotearApi(request, env, url, ctx);
       } catch (err) {
         console.error("Erro não tratado na API", url.pathname, err);
         return json({ erro: "Erro interno do servidor." }, 500, NO_STORE);
@@ -1198,13 +1708,41 @@ export default {
     }
 
     if (env.ASSETS) {
-      const asset = await env.ASSETS.fetch(request);
-      if (asset.status !== 404) return asset;
+      try {
+        const asset = await env.ASSETS.fetch(request);
+        if (asset.status !== 404) return asset;
+      } catch (err) {
+        console.error("Erro ao carregar arquivo estático", url.pathname, err);
+        return paginaDeErro(env, url, "/500.html", 500);
+      }
+      return paginaDeErro(env, url, "/404.html", 404);
     }
 
-    return new Response("Página não encontrada", {
-      status: 404,
-      headers: { "Content-Type": "text/plain; charset=utf-8" },
-    });
+    return paginaDeErro(env, url, "/404.html", 404);
   },
 };
+
+// Retorna uma página HTML desenhada para 404/500. Usa os templates gerados em
+// dist/ (404.html e 500.html) e mantém um fallback mínimo se o asset faltar.
+async function paginaDeErro(env, url, arquivo, status) {
+  const headers = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+  };
+  if (env.ASSETS) {
+    try {
+      const resposta = await env.ASSETS.fetch(new URL(arquivo, url));
+      if (resposta.ok) {
+        return new Response(resposta.body, { status, headers });
+      }
+    } catch (err) {
+      console.error("Falha ao carregar a página de erro", arquivo, err);
+    }
+  }
+  const titulo = status === 500 ? "Erro interno do servidor" : "Página não encontrada";
+  const codigo = status === 500 ? "500" : "404";
+  return new Response(
+    `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>RESPdi — ${titulo}</title><link rel="stylesheet" href="/static/notion-theme.css"><link rel="icon" type="image/png" href="/static/favicon.png"></head><body class="error-page"><main class="error-shell"><a class="error-brand" href="/"><img src="/static/favicon.png" alt=""><span>RESPdi</span></a><section class="error-card"><div class="error-illustration" aria-hidden="true"><span class="error-code">${codigo}</span></div><h1>${titulo}</h1><p class="error-desc">O endereço solicitado não pôde ser exibido.</p><div class="error-actions"><a class="btn btn-primary" href="/">Voltar ao início</a></div></section></main></body></html>`,
+    { status, headers },
+  );
+}

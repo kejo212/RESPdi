@@ -3,97 +3,92 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RESPdi - Biblioteca de Materiais</title>
+    <title>RESPdi — Biblioteca de materiais</title>
     <link rel="icon" type="image/png" href="/static/favicon.png">
-    <link rel="stylesheet" href="/static/notion-theme.css?v=1">
+    <link rel="stylesheet" href="/static/notion-theme.css?v=20261229-23">
 </head>
-<body>
-    
+<body class="page-materials">
     {% include 'sidebar.html' %}
 
-    <main style="max-width: 1000px; margin: 0 auto; padding: 24px;">
-        <header style="margin-bottom: 24px;">
-            <h1>Biblioteca de Materiais</h1>
-            <p class="meta">Encontre e visualize PDFs, imagens e vídeos sem sair do RESPdi</p>
-        </header>
+    <main class="page">
+        <div class="page-inner wide">
+            <header class="page-header">
+                <h1>Biblioteca de cursos</h1>
+                <p class="page-subtitle">Cursos e materiais organizados em uma lista clara. Escolha um curso para ver suas pastas e conteúdos.</p>
+            </header>
 
-        <!-- Busca e Filtros -->
-        <section class="card" style="margin-bottom: 24px;">
-            <div style="display: flex; gap: 12px; align-items: end; flex-wrap: wrap;">
-                <div style="flex: 1; min-width: 250px;">
-                    <label for="drive-search-term" style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-secondary);">Buscar materiais</label>
-                    <input id="drive-search-term" type="search" maxlength="180" placeholder="Buscar PDF, imagem, vídeo..." autocomplete="off">
-                </div>
-                <button type="button" onclick="pesquisarAcervoDrive()" class="btn btn-primary" style="font-size: 13px;">
-                    Pesquisar
-                </button>
-            </div>
-            
-            <div style="display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap;" role="group" aria-label="Filtrar materiais por tipo">
-                <button type="button" class="btn" data-drive-filter="all" aria-pressed="true" onclick="filtrarAcervoDrive('all')" style="font-size: 13px;">Todos</button>
-                <button type="button" class="btn" data-drive-filter="pdf" aria-pressed="false" onclick="filtrarAcervoDrive('pdf')" style="font-size: 13px;">PDFs</button>
-                <button type="button" class="btn" data-drive-filter="image" aria-pressed="false" onclick="filtrarAcervoDrive('image')" style="font-size: 13px;">Imagens</button>
-                <button type="button" class="btn" data-drive-filter="video" aria-pressed="false" onclick="filtrarAcervoDrive('video')" style="font-size: 13px;">Vídeos</button>
-            </div>
-        </section>
+            <section id="drive-featured" class="drive-featured" aria-label="Cursos em destaque" hidden></section>
 
-        <!-- Grid de Arquivos -->
-        <section>
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-                <div id="drive-breadcrumbs" style="font-size: 13px; color: var(--text-secondary);" aria-label="Caminho da pasta"></div>
-                <div style="display: flex; gap: 12px; align-items: center;">
-                    <span id="drive-count" style="font-size: 13px; color: var(--text-secondary);">Carregando…</span>
-                    <span id="drive-status" role="status" aria-live="polite" style="font-size: 13px; color: var(--text-secondary);"></span>
-                </div>
-            </div>
-            
-            <div id="drive-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px;" aria-live="polite">
-                <div class="empty-state" style="grid-column: 1 / -1;">
-                    <div class="empty-state-icon">📁</div>
-                    <p>Carregando materiais...</p>
-                </div>
-            </div>
-            
-            <div style="text-align: center; margin-top: 24px;">
-                <button id="drive-load-more" type="button" class="btn" hidden>
-                    Carregar mais arquivos
-                </button>
-            </div>
-        </section>
+            <section class="card">
+                <fieldset class="drive-toolbar" style="border:0;padding:0;margin:0;min-width:0;">
+                    <legend class="sr-only">Pesquisar e navegar nos materiais</legend>
+                    <label class="field grow">
+                        <span class="field-label">Buscar materiais <span class="field-optional">(opcional)</span></span>
+                        <input id="drive-search-term" type="search" maxlength="180" placeholder="Buscar PDF, imagem, vídeo..." autocomplete="off">
+                    </label>
+                    <button type="button" onclick="pesquisarAcervoDrive()" class="btn btn-primary">Pesquisar</button>
+                    <button type="button" id="drive-refresh" onclick="atualizarAcervoDrive()" class="btn">Atualizar</button>
+                    <button type="button" onclick="voltarRaizAcervoDrive()" class="btn">Raiz</button>
+                    <button type="button" onclick="copiarLinkAcervoDrive()" class="btn">Copiar link</button>
+                </fieldset>
 
-        <!-- Aviso -->
-        <div class="callout callout-gray" style="margin-top: 24px;">
-            <span class="icon">ℹ️</span>
-            <div>
-                <strong>Visualização limitada</strong> — O conteúdo é somente para visualização. A reprodução depende das permissões e do formato do arquivo no Google Drive.
-                <a href="https://drive.google.com/drive/folders/13tBBSrXMsu2NGW0jCSvrzIE9epV-Bw47" target="_blank" rel="noopener noreferrer" style="margin-left: 8px;">Acessar pasta original</a> se um conteúdo não puder ser incorporado.
+                <div class="row wrap mt-16" role="group" aria-label="Filtrar materiais por tipo">
+                    <button type="button" class="btn btn-sm is-active" data-drive-filter="all" aria-pressed="true" onclick="filtrarAcervoDrive('all')">Todos</button>
+                    <button type="button" class="btn btn-sm" data-drive-filter="pdf" aria-pressed="false" onclick="filtrarAcervoDrive('pdf')">PDFs</button>
+                    <button type="button" class="btn btn-sm" data-drive-filter="image" aria-pressed="false" onclick="filtrarAcervoDrive('image')">Imagens</button>
+                    <button type="button" class="btn btn-sm" data-drive-filter="video" aria-pressed="false" onclick="filtrarAcervoDrive('video')">Vídeos</button>
+                </div>
+            </section>
+
+            <section>
+                <div id="drive-course-header" class="drive-course-header" hidden></div>
+                <div class="drive-status-row">
+                    <div id="drive-breadcrumbs" class="drive-breadcrumbs" aria-label="Caminho da pasta"></div>
+                    <div class="row wrap">
+                        <span id="drive-count" class="small muted">Carregando…</span>
+                        <span id="drive-status" class="small muted" role="status" aria-live="polite"></span>
+                    </div>
+                </div>
+                <div id="drive-course-curriculum" class="drive-course-curriculum" hidden></div>
+
+                <div id="drive-grid" class="drive-grid" aria-live="polite">
+                    <div class="empty-state" style="grid-column: 1 / -1;">
+                        <p>Carregando materiais…</p>
+                    </div>
+                </div>
+
+                <div class="row" style="justify-content: center; margin-top: 20px;">
+                    <button id="drive-load-more" type="button" class="btn" hidden>Carregar mais arquivos</button>
+                </div>
+            </section>
+
+            <div class="callout callout-gray" style="margin-top: 24px;">
+                <span class="icon" aria-hidden="true">i</span>
+                <div>
+                    <strong>Visualização limitada</strong> — o conteúdo é somente para visualização. A reprodução depende das permissões e do formato do arquivo no Google Drive.
+                    <a href="https://drive.google.com/drive/folders/13tBBSrXMsu2NGW0jCSvrzIE9epV-Bw47" target="_blank" rel="noopener noreferrer">Acessar pasta original</a> se um conteúdo não puder ser incorporado.
+                </div>
             </div>
         </div>
     </main>
 
-    <!-- Visualizador -->
-    <div id="drive-viewer" class="hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="drive-viewer-title" style="position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px;">
-        <div class="card" style="max-width: 900px; width: 100%; max-height: 90vh; overflow: auto;">
-            <header style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--border-subtle);">
+    <div id="drive-viewer" class="modal-backdrop" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="drive-viewer-title" hidden>
+        <div id="drive-viewer-card" class="modal-card wide">
+            <div class="modal-header">
                 <div>
-                    <p style="font-size: 12px; color: var(--text-secondary); margin: 0 0 4px;">Visualização de material</p>
-                    <h2 id="drive-viewer-title" style="font-size: 18px; margin: 0;">Arquivo</h2>
+                    <span class="eyebrow">Visualização de material</span>
+                    <h2 id="drive-viewer-title">Arquivo</h2>
                 </div>
-                <div style="display: flex; gap: 8px;">
-                    <a id="drive-viewer-original" href="#" target="_blank" rel="noopener noreferrer" class="btn" style="font-size: 13px;">
-                        Abrir original ↗
-                    </a>
-                    <button type="button" class="btn" data-drive-close aria-label="Fechar visualizador" style="font-size: 13px;">
-                        Fechar
-                    </button>
+                <div class="row">
+                    <button id="drive-viewer-fullscreen" type="button" class="btn btn-sm" hidden>Tela cheia</button>
+                    <a id="drive-viewer-original" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Abrir original <img class="icon icon-inline" src="/static/icons/icon-external-link.svg" alt=""></a>
+                    <button type="button" class="btn btn-sm" data-drive-close aria-label="Fechar visualizador">Fechar</button>
                 </div>
-            </header>
+            </div>
             <div id="drive-viewer-content"></div>
         </div>
     </div>
 
-    <div id="module-toast" class="resp-toast" role="status" aria-live="polite"></div>
-
-    <script src="/static/app.js?v=3"></script>
+    <script src="/static/app.js?v=20261229-23"></script>
 </body>
 </html>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RESPdi — Meu desempenho</title>
+    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <link rel="stylesheet" href="/static/notion-theme.css?v=20261229-23">
+</head>
+<body class="page-performance">
+    {% include 'sidebar.html' %}
+
+    <main class="page">
+        <div class="page-inner">
+            <header class="page-header">
+                <h1>Meu desempenho</h1>
+                <p class="page-subtitle">Acompanhe os registros reais de resolução desta conta.</p>
+            </header>
+
+            <section class="card rank-participation-card" aria-labelledby="rank-title">
+                <div class="rank-participation-copy">
+                    <span class="rank-eyebrow">Comunidade de estudos</span>
+                    <h2 id="rank-title">Participar do rank</h2>
+                    <p>Sua participação fica salva nesta conta; esta prévia não publica seus dados para outras contas.</p>
+                    <span class="rank-demo-note">A rede abaixo usa participantes fictícios para demonstrar o visual.</span>
+                    <span id="rank-save-status" class="rank-save-status" role="status" aria-live="polite"></span>
+                </div>
+                <label class="switch rank-participation-switch">
+                    <input id="rank-participation-toggle" type="checkbox" aria-label="Participar do rank">
+                    <span class="switch-track" aria-hidden="true"></span>
+                    <span id="rank-participation-label">Desativado</span>
+                </label>
+                <div id="rank-network-wrap" class="rank-network-wrap" hidden>
+                    <div class="rank-network-heading">
+                        <div>
+                            <h3>Mapa de estudos</h3>
+                            <p>Cada bolha combina taxa de acerto e volume de questões.</p>
+                        </div>
+                        <span class="rank-demo-pill"><span aria-hidden="true"></span> Prévia demonstrativa</span>
+                    </div>
+                    <div id="rank-network-board" class="rank-network-board" aria-label="Prévia do rank de estudantes" aria-live="polite"></div>
+                    <p class="rank-network-legend">Bolhas maiores indicam mais questões respondidas e melhor taxa de acerto. Os demais perfis são fictícios.</p>
+                </div>
+            </section>
+
+            <section class="stats-grid" aria-label="Resumo de desempenho">
+                <article class="stat-card">
+                    <p class="stat-label">Questões respondidas</p>
+                    <p class="stat-value" id="module-stat-total">0</p>
+                </article>
+                <article class="stat-card">
+                    <p class="stat-label">Acertos</p>
+                    <p class="stat-value good" id="module-stat-acertos">0</p>
+                </article>
+                <article class="stat-card">
+                    <p class="stat-label">Erros</p>
+                    <p class="stat-value bad" id="module-stat-erros">0</p>
+                </article>
+                <article class="stat-card">
+                    <p class="stat-label">Taxa de acerto</p>
+                    <p class="stat-value" id="module-stat-taxa">0%</p>
+                </article>
+            </section>
+
+            <section class="card" aria-labelledby="desempenho-grafico-titulo">
+                <div class="section-heading perf-chart-head">
+                    <div>
+                        <h2 id="desempenho-grafico-titulo">Taxa de acerto ao longo do tempo</h2>
+                        <p id="desempenho-grafico-resumo">Carregando registros…</p>
+                    </div>
+                    <div class="segmented" role="group" aria-label="Período do gráfico de taxa de acerto">
+                        <button type="button" class="segment is-active" data-perf-range="7d" aria-pressed="true" onclick="definirPeriodoGrafico('7d')">7 dias</button>
+                        <button type="button" class="segment" data-perf-range="30d" aria-pressed="false" onclick="definirPeriodoGrafico('30d')">30 dias</button>
+                        <button type="button" class="segment" data-perf-range="6m" aria-pressed="false" onclick="definirPeriodoGrafico('6m')">6 meses</button>
+                        <button type="button" class="segment" data-perf-range="12m" aria-pressed="false" onclick="definirPeriodoGrafico('12m')">12 meses</button>
+                    </div>
+                </div>
+                <div id="desempenho-grafico" class="perf-chart-wrap"></div>
+            </section>
+
+            <section class="card">
+                <div class="section-heading">
+                    <div>
+                        <h2>Histórico de tentativas</h2>
+                        <p>As respostas novas registradas nesta conta aparecem aqui.</p>
+                    </div>
+                    <a href="/questoes" class="btn btn-sm btn-primary">Praticar questões</a>
+                </div>
+                <div id="desempenho-historico" class="activity-list"></div>
+            </section>
+        </div>
+    </main>
+
+    <script src="/static/app.js?v=20261229-23"></script>
+</body>
+</html>

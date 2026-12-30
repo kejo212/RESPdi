@@ -1,7 +1,7 @@
 let rawUser = localStorage.getItem('currentUser');
 let path = window.location.pathname;
 
-if (!rawUser && path !== '/') window.location.replace('/');
+if (!rawUser && path !== '/' && path !== '/home') window.location.replace('/');
 if (rawUser && path === '/') window.location.replace('/dashboard');
 
 let currentUser = rawUser || 'visitante';
@@ -17,84 +17,322 @@ let anotacoesUsuario = [];
 let agendaUsuario = [];
 let leitorConcluidoUsuario = false;
 let fonteLeitorUsuario = 16;
+let avatarUsuario = '';
+let rankingParticiparUsuario = false;
 let temporizadorSimulado = null;
 
-const RESP_USER_DATA_CACHE_TTL = 10 * 60 * 1000;
+// O cache local mostra o último estado conhecido na hora e é revalidado em
+// segundo plano com o sync compacto (apenas IDs nas coleções).
+const RESP_USER_DATA_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
 const RESP_USER_DATA_DEFAULTS = {
     progresso: {}, cadernos: [], historico: [], listas: [], simulados: [],
-    favoritos: [], tentativas: [], anotacoes: [], agenda: [], leitorConcluido: false
+    favoritos: [], tentativas: [], anotacoes: [], agenda: [], leitorConcluido: false,
+    avatar: '', rankingParticipar: false
 };
+const RESP_USER_DATA_CAMPOS_LEVES = [
+    'progresso', 'tentativas', 'historico', 'agenda', 'anotacoes', 'leitorConcluido', 'favoritos', 'avatar', 'rankingParticipar'
+];
+let respSyncCompletoCarregado = false;
+let respSyncCompletoPromise = null;
 function respUserDataCacheKey(field) {
-    return `respUserData:v1:${currentUser}:${field}`;
+    return `respUserData:v2:${currentUser}:${field}`;
+}
+function respValorPadraoUsuario(field) {
+    const padrao = RESP_USER_DATA_DEFAULTS[field];
+    if (Array.isArray(padrao)) return [];
+    if (padrao && typeof padrao === 'object') return {};
+    return padrao;
 }
 function respWriteUserDataField(field, value) {
     if (!Object.prototype.hasOwnProperty.call(RESP_USER_DATA_DEFAULTS, field)) return;
     try {
-        sessionStorage.setItem(respUserDataCacheKey(field), JSON.stringify({savedAt: Date.now(), value: value}));
+        localStorage.setItem(respUserDataCacheKey(field), JSON.stringify({savedAt: Date.now(), value: value}));
     } catch (e) {}
 }
-function respWriteUserDataCache(data) {
-    Object.keys(RESP_USER_DATA_DEFAULTS).forEach(field => {
+function respWriteUserDataCache(data, campos) {
+    const lista = Array.isArray(campos) ? campos : Object.keys(RESP_USER_DATA_DEFAULTS);
+    lista.forEach(field => {
         const value = data && Object.prototype.hasOwnProperty.call(data, field)
-            ? data[field] : RESP_USER_DATA_DEFAULTS[field];
+            ? data[field] : respValorPadraoUsuario(field);
         respWriteUserDataField(field, value);
     });
 }
 function respReadUserDataCache() {
     const data = {};
-    const now = Date.now();
+    let encontrou = false;
+    const agora = Date.now();
     try {
         for (const field of Object.keys(RESP_USER_DATA_DEFAULTS)) {
-            const raw = sessionStorage.getItem(respUserDataCacheKey(field));
-            if (!raw) return null;
+            const raw = localStorage.getItem(respUserDataCacheKey(field));
+            if (!raw) continue;
             const entry = JSON.parse(raw);
-            if (!entry || !Number.isFinite(entry.savedAt) || now < entry.savedAt
-                || now - entry.savedAt > RESP_USER_DATA_CACHE_TTL
-                || !Object.prototype.hasOwnProperty.call(entry, 'value')) return null;
+            if (!entry || !Number.isFinite(entry.savedAt) || agora < entry.savedAt
+                || agora - entry.savedAt > RESP_USER_DATA_CACHE_TTL
+                || !Object.prototype.hasOwnProperty.call(entry, 'value')) continue;
             data[field] = entry.value;
+            encontrou = true;
         }
-        return data;
     } catch (e) {
         return null;
     }
+    if (!encontrou) return null;
+    return data;
+}
+function respLimparCacheUsuario() {
+    ['localStorage', 'sessionStorage'].forEach(nome => {
+        try {
+            const store = window[nome];
+            Object.keys(store).filter(k => k.startsWith('respUserData:')).forEach(k => store.removeItem(k));
+        } catch (e) {}
+    });
 }
 
-async function syncDB(tipo, dados) {
-    if(currentUser === 'visitante') return;
-    try {
-        const response = await fetch(`/api/sync/${currentUser}`, {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({tipo: tipo, dados: dados})
-        });
-        if (response.ok) respWriteUserDataField(tipo, dados);
-    } catch(e) {}
+// Uma gravação por campo fica em andamento; respostas seguidas são agrupadas
+// para enviar sempre o estado mais recente sem bloquear a interface.
+const respSyncEstado = new Map();
+function syncDB(tipo, dados) {
+    if (currentUser === 'visitante') return Promise.resolve(true);
+    respWriteUserDataField(tipo, dados);
+    return new Promise(resolve => {
+        let estado = respSyncEstado.get(tipo);
+        if (!estado) {
+            estado = { enviando: false, pendente: false, dados: null, resolvers: [] };
+            respSyncEstado.set(tipo, estado);
+        }
+        estado.dados = dados;
+        estado.pendente = true;
+        estado.resolvers.push(resolve);
+        if (!estado.enviando) respEnviarSyncCampo(tipo, estado);
+    });
+}
+async function respEnviarSyncCampo(tipo, estado) {
+    estado.enviando = true;
+    while (estado.pendente) {
+        const dados = estado.dados;
+        const resolvers = estado.resolvers;
+        estado.pendente = false;
+        estado.dados = null;
+        estado.resolvers = [];
+        let ok = false;
+        try {
+            const response = await fetch(`/api/sync/${encodeURIComponent(currentUser)}`, {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({tipo: tipo, dados: dados})
+            });
+            ok = response.ok;
+        } catch (e) {}
+        resolvers.forEach(resolve => resolve(ok));
+    }
+    estado.enviando = false;
+    respSyncEstado.delete(tipo);
+}
+
+function respIdQuestao(valor) {
+    if (valor == null) return '';
+    if (typeof valor === 'object') return valor.id != null ? String(valor.id) : '';
+    return String(valor);
+}
+function respIdsColecao(item) {
+    const lista = item && Array.isArray(item.questoes) ? item.questoes : [];
+    return lista.map(respIdQuestao).filter(Boolean);
+}
+function respNormalizarColecaoItem(item) {
+    if (!item || typeof item !== 'object') return item;
+    return Object.assign({}, item, { questoes: respIdsColecao(item) });
+}
+function respNormalizarColecaoLista(lista) {
+    return Array.isArray(lista) ? lista.map(respNormalizarColecaoItem) : [];
+}
+function respNormalizarFavoritos(lista) {
+    if (!Array.isArray(lista)) return [];
+    const resultado = [];
+    const vistos = new Set();
+    lista.forEach(item => {
+        const id = respIdQuestao(item);
+        if (id && !vistos.has(id)) {
+            vistos.add(id);
+            resultado.push({ id: id });
+        }
+    });
+    return resultado;
+}
+function respLimparFiltroSnapshot(filtro) {
+    if (!filtro || typeof filtro !== 'object' || Array.isArray(filtro)) return filtro;
+    const copia = Object.assign({}, filtro);
+    delete copia.feitas_ids;
+    delete copia.erradas_ids;
+    return copia;
+}
+function respAplicarDadosUsuario(data, campos) {
+    const dados = data && typeof data === 'object' ? data : {};
+    const deveAplicar = (campo) => Array.isArray(campos)
+        ? campos.includes(campo)
+        : Object.prototype.hasOwnProperty.call(dados, campo);
+    if (deveAplicar('progresso')) progressoUsuario = dados.progresso && typeof dados.progresso === 'object' ? dados.progresso : {};
+    if (deveAplicar('cadernos')) cadernosUsuario = respNormalizarColecaoLista(dados.cadernos);
+    if (deveAplicar('historico')) historicoUsuario = Array.isArray(dados.historico) ? dados.historico : [];
+    if (deveAplicar('listas')) listasUsuario = respNormalizarColecaoLista(dados.listas);
+    if (deveAplicar('simulados')) simuladosUsuario = respNormalizarColecaoLista(dados.simulados);
+    if (deveAplicar('favoritos')) favoritosUsuario = respNormalizarFavoritos(dados.favoritos);
+    if (deveAplicar('tentativas')) tentativasUsuario = Array.isArray(dados.tentativas) ? dados.tentativas : [];
+    if (deveAplicar('anotacoes')) anotacoesUsuario = dados.anotacoes || [];
+    if (deveAplicar('agenda')) agendaUsuario = Array.isArray(dados.agenda) ? dados.agenda : [];
+    if (deveAplicar('leitorConcluido')) leitorConcluidoUsuario = Boolean(dados.leitorConcluido);
+    if (deveAplicar('avatar')) avatarUsuario = respNormalizarAvatar(dados.avatar);
+    if (deveAplicar('rankingParticipar')) rankingParticiparUsuario = Boolean(dados.rankingParticipar);
+}
+
+const RESP_AVATAR_MAX_CHARS = 400000;
+const RESP_AVATAR_DATAURL_RE = /^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/;
+function respNormalizarAvatar(valor) {
+    if (typeof valor !== 'string') return '';
+    const texto = valor.trim();
+    if (!texto || texto.length > RESP_AVATAR_MAX_CHARS) return '';
+    return RESP_AVATAR_DATAURL_RE.test(texto) ? texto : '';
 }
 
 function alternarTela(alvo) {
     ['form-login', 'form-cadastro-1', 'form-cadastro-2'].forEach(id => {
-        let el = document.getElementById(id); if(el) { el.classList.add('hidden', 'translate-x-full', 'absolute'); el.classList.remove('translate-x-0', 'relative'); }
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', id !== alvo);
     });
-    let target = document.getElementById(alvo); if(target) { target.classList.remove('hidden', 'translate-x-full', 'absolute'); target.classList.add('translate-x-0', 'relative'); }
+    limparErrosForm();
+}
+
+// ==== Validação inline e estados de carregamento ====
+
+function marcarErroCampo(input, mensagem) {
+    if (!input) return;
+    const field = input.closest('.field');
+    if (field) field.classList.add('has-error');
+    input.setAttribute('aria-invalid', 'true');
+    const erro = field ? field.querySelector('.field-error') : null;
+    if (erro) {
+        if (!erro.id && input.id) erro.id = input.id + '-erro';
+        erro.textContent = mensagem;
+        if (erro.id) input.setAttribute('aria-describedby', erro.id);
+    }
+}
+
+function limparErroCampo(input) {
+    if (!input) return;
+    const field = input.closest('.field');
+    if (field) field.classList.remove('has-error');
+    input.removeAttribute('aria-invalid');
+    const descrito = input.getAttribute('aria-describedby');
+    if (descrito && /-erro$/.test(descrito)) input.removeAttribute('aria-describedby');
+    if (field) {
+        const erro = field.querySelector('.field-error');
+        if (erro) erro.textContent = '';
+    }
+}
+
+function limparErrosForm(escopo) {
+    const raiz = escopo || document;
+    raiz.querySelectorAll('.field.has-error').forEach(f => f.classList.remove('has-error'));
+    raiz.querySelectorAll('.field-error').forEach(e => { e.textContent = ''; });
+    raiz.querySelectorAll('.form-error').forEach(e => { e.textContent = ''; });
+    raiz.querySelectorAll('[aria-invalid="true"]').forEach(el => {
+        el.removeAttribute('aria-invalid');
+        const descrito = el.getAttribute('aria-describedby');
+        if (descrito && /-erro$/.test(descrito)) el.removeAttribute('aria-describedby');
+    });
+}
+
+function definirErroForm(id, mensagem) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = mensagem || '';
+}
+
+function focarPrimeiroErro(escopo) {
+    const raiz = escopo || document;
+    const alvo = raiz.querySelector('[aria-invalid="true"]');
+    if (alvo && typeof alvo.focus === 'function') alvo.focus();
+}
+
+function definirCarregandoBotao(btn, carregando, texto) {
+    if (!btn) return;
+    btn.disabled = Boolean(carregando);
+    btn.classList.toggle('is-loading', Boolean(carregando));
+    if (carregando) btn.setAttribute('aria-busy', 'true');
+    else btn.removeAttribute('aria-busy');
+    if (texto) btn.textContent = texto;
+}
+
+function avisar(titulo, mensagem) {
+    if (typeof mostrarToast === 'function') mostrarToast(mensagem, { titulo: titulo || 'RESPdi' });
+    else alert(mensagem);
 }
 
 async function fazerLogin() {
-    const u = document.getElementById('username').value.trim(); const p = document.getElementById('password').value.trim();
-    if (!u || !p) return alert("Preencha o usuário e a senha!");
+    const uEl = document.getElementById('username');
+    const pEl = document.getElementById('password');
+    if (!uEl || !pEl) return;
+    limparErrosForm(document.getElementById('form-login'));
+    const u = uEl.value.trim();
+    const p = pEl.value.trim();
+    let valido = true;
+    if (!u) { marcarErroCampo(uEl, 'Informe seu usuário.'); valido = false; }
+    if (!p) { marcarErroCampo(pEl, 'Informe sua senha.'); valido = false; }
+    if (!valido) { focarPrimeiroErro(document.getElementById('form-login')); return; }
+    const btn = document.getElementById('btn-login');
+    definirCarregandoBotao(btn, true, 'Entrando…');
     try {
         const res = await fetch('/api/login', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({username: u, password: p}) });
         const data = await res.json();
-        if(res.ok && data.sucesso) { localStorage.setItem('currentUser', u); window.location.replace('/dashboard'); } else { alert(data.erro); }
-    } catch (e) { alert("Erro de conexão."); }
+        if (res.ok && data.sucesso) {
+            localStorage.setItem('currentUser', u);
+            window.location.replace('/dashboard');
+            return;
+        }
+        definirErroForm('login-erro', data.erro || 'Usuário ou senha inválidos.');
+    } catch (e) {
+        definirErroForm('login-erro', 'Erro de conexão. Verifique sua internet e tente novamente.');
+    } finally {
+        definirCarregandoBotao(btn, false, 'Entrar');
+    }
+}
+
+function avancarCadastro() {
+    const uEl = document.getElementById('new-user');
+    const pEl = document.getElementById('new-pass');
+    if (!uEl || !pEl) return;
+    limparErrosForm(document.getElementById('form-cadastro-1'));
+    let valido = true;
+    if (!uEl.value.trim()) { marcarErroCampo(uEl, 'Escolha um nome de usuário.'); valido = false; }
+    if (!pEl.value.trim()) { marcarErroCampo(pEl, 'Crie uma senha.'); valido = false; }
+    if (!valido) { focarPrimeiroErro(document.getElementById('form-cadastro-1')); return; }
+    alternarTela('form-cadastro-2');
 }
 
 async function enviarCadastro() {
-    const u = document.getElementById('new-user').value.trim();
-    const p = document.getElementById('new-pass').value.trim();
-    const tags = Array.from(document.querySelectorAll('.tag-check:checked')).map(el => el.value);
+    const uEl = document.getElementById('new-user');
+    const pEl = document.getElementById('new-pass');
     const codigoInput = document.getElementById('codigo-cadastro');
+    if (!uEl || !pEl) return;
+    limparErrosForm(document.getElementById('form-cadastro-2'));
+    limparErrosForm(document.getElementById('form-cadastro-1'));
+    const u = uEl.value.trim();
+    const p = pEl.value.trim();
+    const tags = Array.from(document.querySelectorAll('.tag-check:checked')).map(el => el.value);
     const codigo = codigoInput ? codigoInput.value.trim() : '';
-    if (!u || !p) return alert("Preencha todos os campos!");
-    if (codigo && !/^\d{1,20}$/.test(codigo)) return alert("O código de acesso deve conter somente números.");
+    let valido = true;
+    if (!u) { marcarErroCampo(uEl, 'Escolha um nome de usuário.'); valido = false; }
+    if (!p) { marcarErroCampo(pEl, 'Crie uma senha.'); valido = false; }
+    if (!valido) {
+        alternarTela('form-cadastro-1');
+        marcarErroCampo(uEl, u ? '' : 'Escolha um nome de usuário.');
+        marcarErroCampo(pEl, p ? '' : 'Crie uma senha.');
+        focarPrimeiroErro(document.getElementById('form-cadastro-1'));
+        return;
+    }
+    if (codigo && !/^\d{1,20}$/.test(codigo)) {
+        marcarErroCampo(codigoInput, 'O código de acesso deve conter somente números (até 20 dígitos).');
+        focarPrimeiroErro(document.getElementById('form-cadastro-2'));
+        return;
+    }
+    const btn = document.getElementById('btn-enviar-cadastro');
+    definirCarregandoBotao(btn, true, 'Enviando…');
     try {
         const res = await fetch('/api/cadastro', {
             method: 'POST',
@@ -104,19 +342,21 @@ async function enviarCadastro() {
         const data = await res.json();
         if (res.ok && data.sucesso) {
             if (data.aprovado_automaticamente) {
-                alert("Cadastro aprovado automaticamente! Você já pode entrar com seu usuário e senha.");
+                avisar('Cadastro', 'Cadastro aprovado automaticamente! Você já pode entrar com seu usuário e senha.');
             } else if (codigo) {
-                alert("Código não reconhecido. Sua solicitação foi enviada para aprovação do administrador.");
+                avisar('Cadastro', 'Código não reconhecido. Sua solicitação foi enviada para aprovação do administrador.');
             } else {
-                alert("Cadastro enviado! Aguarde a aprovação.");
+                avisar('Cadastro', 'Cadastro enviado! Aguarde a aprovação.');
             }
             if (codigoInput) codigoInput.value = '';
             alternarTela('form-login');
         } else {
-            alert(data.erro || "Não foi possível concluir o cadastro.");
+            definirErroForm('cadastro-erro', data.erro || 'Não foi possível concluir o cadastro.');
         }
     } catch (e) {
-        alert("Erro de conexão ao enviar o cadastro.");
+        definirErroForm('cadastro-erro', 'Erro de conexão ao enviar o cadastro.');
+    } finally {
+        definirCarregandoBotao(btn, false, 'Enviar solicitação');
     }
 }
 
@@ -147,12 +387,14 @@ async function carregarCodigoCadastro() {
     const status = document.getElementById('status-codigo-cadastro');
     const button = document.getElementById('btn-consultar-codigo-cadastro');
     if (!input || !senha) return;
+    limparErroCampo(senha);
+    limparErroCampo(input);
     if (!senha.value) {
-        if (status) status.textContent = 'Digite a senha do administrador antes de consultar o código.';
+        marcarErroCampo(senha, 'Digite a senha do administrador antes de consultar o código.');
         senha.focus();
         return;
     }
-    if (button) { button.disabled = true; button.textContent = 'Consultando…'; }
+    definirCarregandoBotao(button, true, 'Consultando…');
     try {
         const res = await fetch('/api/admin/codigo-cadastro', {
             method: 'POST',
@@ -166,7 +408,7 @@ async function carregarCodigoCadastro() {
     } catch (error) {
         if (status) status.textContent = error.message || 'Erro ao carregar o código.';
     } finally {
-        if (button) { button.disabled = false; button.textContent = 'Consultar código'; }
+        definirCarregandoBotao(button, false, 'Consultar código');
     }
 }
 
@@ -176,18 +418,20 @@ async function salvarCodigoCadastro() {
     const status = document.getElementById('status-codigo-cadastro');
     const button = document.getElementById('btn-salvar-codigo-cadastro');
     if (!input || !senha) return;
+    limparErroCampo(senha);
+    limparErroCampo(input);
     const codigo = input.value.trim();
     if (!senha.value) {
-        if (status) status.textContent = 'Digite a senha do administrador para salvar o código.';
+        marcarErroCampo(senha, 'Digite a senha do administrador para salvar o código.');
         senha.focus();
         return;
     }
     if (!/^\d{1,20}$/.test(codigo)) {
-        if (status) status.textContent = 'Digite somente números (de 1 a 20 dígitos).';
+        marcarErroCampo(input, 'Digite somente números (de 1 a 20 dígitos).');
         input.focus();
         return;
     }
-    if (button) { button.disabled = true; button.textContent = 'Salvando…'; }
+    definirCarregandoBotao(button, true, 'Salvando…');
     try {
         const res = await fetch('/api/admin/codigo-cadastro', {
             method: 'POST',
@@ -201,74 +445,148 @@ async function salvarCodigoCadastro() {
     } catch (error) {
         if (status) status.textContent = error.message || 'Erro ao salvar o código.';
     } finally {
-        if (button) { button.disabled = false; button.textContent = 'Salvar código'; }
+        definirCarregandoBotao(button, false, 'Salvar código');
     }
 }
 
 async function salvarConfigGlobal() {
     const toggle = document.getElementById('toggle-ocultar-incompletas');
-    if(!toggle) return;
+    if (!toggle) return;
     const ocultar = toggle.checked;
     try {
         const res = await fetch('/api/admin/config', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({username: currentUser, ocultar_incompletas: ocultar})
         });
-        if(!res.ok) { 
-            alert("Erro ao salvar configuração!"); 
-            toggle.checked = !ocultar; 
-        } else {
-            // ALERTA DE FEEDBACK NOVO AQUI:
-            alert(`Configuração atualizada! Ocultar Questões Incompletas está: ${ocultar ? 'LIGADO' : 'DESLIGADO'}.\nIsso se aplicará instantaneamente a todos os usuários.`);
-        }
-    } catch(e) { alert("Erro de conexão."); toggle.checked = !ocultar; }
+        if (!res.ok) throw new Error('Não foi possível salvar a configuração.');
+        mostrarToast(`Ocultar questões incompletas: ${ocultar ? 'ligado' : 'desligado'}.`, { titulo: 'Configuração' });
+    } catch (e) {
+        toggle.checked = !ocultar;
+        mostrarToast(e.message || 'Erro ao salvar a configuração.', { titulo: 'Configuração' });
+    }
+}
+
+function adminEscapar(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 }
 
 async function carregarPainelAdmin() {
     try {
-        const resP = await fetch('/api/admin/pendentes'); const dataP = await resP.json(); const usersP = Object.keys(dataP);
-        if(document.getElementById('contador-pendentes')) document.getElementById('contador-pendentes').innerText = `${usersP.length} na fila`;
+        const resP = await fetch('/api/admin/pendentes');
+        const dataP = await resP.json();
+        const usersP = dataP && !Array.isArray(dataP) ? Object.keys(dataP) : [];
+        const contador = document.getElementById('contador-pendentes');
+        if (contador) contador.textContent = `${usersP.length} na fila`;
         const contP = document.getElementById('lista-pendentes');
-        if(contP) contP.innerHTML = usersP.length === 0 ? '<div class="text-gray-400 text-sm">Vazio.</div>' : usersP.map(u => `<div class="p-3 bg-gray-50 border border-gray-100 rounded-xl flex justify-between items-center"><span class="font-bold text-gray-800">${u}</span><div class="flex gap-1"><button onclick="resolverPendente('${u}', 'aprovado')" class="bg-green-500 text-white px-2 py-1 rounded shadow-sm">✓</button><button onclick="resolverPendente('${u}', 'negado')" class="bg-red-500 text-white px-2 py-1 rounded shadow-sm">✗</button></div></div>`).join('');
-        
-        const resA = await fetch('/api/admin/usuarios_ativos'); const dataA = await resA.json(); const usersA = Object.keys(dataA);
+        if (contP) contP.innerHTML = usersP.length === 0
+            ? '<p class="admin-empty">Nenhuma aprovação pendente.</p>'
+            : usersP.map(u => {
+                const nome = adminEscapar(u);
+                const jsNome = nome.replace(/'/g, "\\'");
+                return `<div class="admin-item"><span class="admin-item-name">${nome}</span><div class="admin-item-actions"><button type="button" class="btn btn-sm" onclick="resolverPendente('${jsNome}', 'aprovado')">Aprovar</button><button type="button" class="btn btn-sm btn-danger" onclick="resolverPendente('${jsNome}', 'negado')">Recusar</button></div></div>`;
+            }).join('');
+    } catch (e) {}
+
+    try {
+        const resA = await fetch('/api/admin/usuarios_ativos');
+        const dataA = await resA.json();
+        const usersA = dataA && !Array.isArray(dataA) ? Object.keys(dataA) : [];
         const contA = document.getElementById('lista-ativos');
-        if(contA) contA.innerHTML = usersA.length === 0 ? '<div class="text-gray-400 text-sm">Nenhum outro usuário.</div>' : usersA.map(u => {
-            const block = dataA[u].status === 'bloqueado';
-            return `<div class="p-3 ${block ? 'bg-red-50' : 'bg-gray-50'} border border-gray-100 rounded-xl flex flex-col gap-2"><div class="flex justify-between items-center"><div><span class="font-bold ${block ? 'text-red-900' : 'text-gray-800'}">${u}</span><span class="text-[10px] ml-2 ${block ? 'text-red-500' : 'text-green-500'}">${block ? 'Bloqueado' : 'Ativo'}</span></div><div class="flex gap-1"><button onclick="resolverPendente('${u}', '${block ? 'aprovado' : 'bloqueado'}')" class="${block ? 'bg-green-500' : 'bg-orange-500'} text-white px-2 py-1 rounded text-xs font-bold shadow-sm">${block ? 'Desbloq.' : 'Bloquear'}</button><button onclick="excluirUsuario('${u}')" class="bg-gray-800 text-white px-2 py-1 rounded text-xs font-bold shadow-sm">Excluir</button></div></div></div>`;
-        }).join('');
-    } catch(e) {}
+        if (contA) contA.innerHTML = usersA.length === 0
+            ? '<p class="admin-empty">Nenhum outro usuário cadastrado.</p>'
+            : usersA.map(u => {
+                const info = dataA[u] || {};
+                const block = info.status === 'bloqueado';
+                const nome = adminEscapar(u);
+                const jsNome = nome.replace(/'/g, "\\'");
+                return `<div class="admin-item ${block ? 'is-blocked' : ''}"><div><div class="admin-item-name">${nome}</div><div class="admin-item-sub">${block ? 'Bloqueado' : 'Ativo'}</div></div><div class="admin-item-actions"><button type="button" class="btn btn-sm" onclick="resolverPendente('${jsNome}', '${block ? 'aprovado' : 'bloqueado'}')">${block ? 'Desbloquear' : 'Bloquear'}</button><button type="button" class="btn btn-sm btn-danger" onclick="excluirUsuario('${jsNome}')">Excluir</button></div></div>`;
+            }).join('');
+    } catch (e) {}
 
     try {
-        const resR = await fetch('/api/admin/reportes'); const reps = await resR.json();
+        const resR = await fetch('/api/admin/reportes');
+        const reps = await resR.json();
         const contR = document.getElementById('lista-reportes');
-        if(contR) contR.innerHTML = reps.length === 0 ? '<div class="text-gray-400 text-sm">Nenhuma reclamação registrada.</div>' : reps.map(r => `
-            <div class="p-4 bg-red-50 border border-red-100 rounded-xl text-sm mb-3 shadow-sm">
-                <div class="flex justify-between font-black text-red-900 mb-2 border-b border-red-200 pb-2">
-                    <span>ID Questão: ${r.id_questao}</span><span class="text-xs font-medium text-red-500">${r.data}</span>
-                </div>
-                <p class="text-gray-800"><span class="font-bold text-gray-900">Usuário: ${r.usuario}</span><br>Motivo: ${r.erro}</p>
-            </div>`).reverse().join('');
-    } catch(e) {}
+        if (contR) contR.innerHTML = !Array.isArray(reps) || reps.length === 0
+            ? '<p class="admin-empty">Nenhum reporte registrado.</p>'
+            : reps.slice().reverse().map(r => `
+                <article class="report-item">
+                    <div class="report-item-head"><span>Questão ${adminEscapar(r.id_questao)}</span><span>${adminEscapar(r.data)}</span></div>
+                    <p><strong>${adminEscapar(r.usuario)}</strong>: ${adminEscapar(r.erro)}</p>
+                </article>`).join('');
+    } catch (e) {}
 
     try {
-        const resE = await fetch('/api/admin/estatisticas_usuarios'); const stats = await resE.json();
+        const resE = await fetch('/api/admin/estatisticas_usuarios');
+        const stats = await resE.json();
         const contE = document.getElementById('tabela-usuarios-body');
-        if(contE) {
-            contE.innerHTML = stats.length === 0 ? '<tr><td colspan="4" class="p-4 text-center text-gray-400">Nenhum usuário cadastrado.</td></tr>' : stats.map(s => `
-                <tr class="hover:bg-blue-50 transition">
-                    <td class="p-4 font-bold text-gray-900">${s.usuario}</td>
-                    <td class="p-4 text-center"><span class="px-2 py-1 rounded text-[10px] uppercase tracking-wider font-bold ${s.status === 'aprovado' ? 'bg-green-100 text-green-700' : (s.status === 'bloqueado' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700')}">${s.status}</span></td>
-                    <td class="p-4 text-center font-black text-blue-600">${s.questoes_respondidas}</td>
-                    <td class="p-4 text-right text-xs text-gray-500 font-medium">${s.ultimo_acesso}</td>
-                </tr>`).join('');
+        if (contE) {
+            contE.innerHTML = !Array.isArray(stats) || stats.length === 0
+                ? '<tr><td colspan="4" class="table-empty">Nenhum usuário cadastrado.</td></tr>'
+                : stats.map(s => {
+                    const status = String(s.status || '');
+                    const cls = status === 'aprovado' ? 'badge-success' : (status === 'bloqueado' ? 'badge-error' : 'badge-warning');
+                    return `<tr>
+                        <td><strong>${adminEscapar(s.usuario)}</strong></td>
+                        <td><span class="badge ${cls}">${adminEscapar(status || '—')}</span></td>
+                        <td>${adminEscapar(s.questoes_respondidas)}</td>
+                        <td class="muted">${adminEscapar(s.ultimo_acesso)}</td>
+                    </tr>`;
+                }).join('');
         }
-    } catch(e) {}
+    } catch (e) {}
 }
 
-async function resolverPendente(user, acao) { await fetch('/api/admin/resolver', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({username: user, acao: acao}) }); carregarPainelAdmin(); }
-async function excluirUsuario(user) { if(confirm(`Apagar '${user}'?`)) { await fetch('/api/admin/excluir', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({username: user}) }); carregarPainelAdmin(); } }
-async function carregarLogsServidor() { try { const res = await fetch('/api/admin/logs'); const logs = await res.json(); const container = document.getElementById('server-logs'); if(!container) return; let htmlLogs = logs.map(linha => { if (linha.includes("EXCLUÍDO") || linha.includes("[ERRO CRÍTICO]")) return `<div class="text-red-400 font-bold">${linha}</div>`; if (linha.includes("[OK]")) return `<div class="text-green-300">${linha}</div>`; return `<div>${linha}</div>`; }).join(''); const isAtBottom = container.scrollHeight - container.scrollTop === container.clientHeight; container.innerHTML = htmlLogs || '<div class="text-gray-500">Aguardando...</div>'; if (isAtBottom) container.scrollTop = container.scrollHeight; } catch(e) {} }
+async function resolverPendente(user, acao) {
+    try {
+        const res = await fetch('/api/admin/resolver', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({username: user, acao: acao}) });
+        if (!res.ok) throw new Error('Não foi possível concluir a ação.');
+        mostrarToast('Usuário atualizado.', { titulo: 'Administração' });
+    } catch (e) {
+        mostrarToast(e.message || 'Erro ao atualizar usuário.', { titulo: 'Administração' });
+    }
+    carregarPainelAdmin();
+}
+
+async function excluirUsuario(user) {
+    if (!confirm(`Apagar '${user}'?`)) return;
+    try {
+        const res = await fetch('/api/admin/excluir', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({username: user}) });
+        if (!res.ok) throw new Error('Não foi possível excluir o usuário.');
+        mostrarToast('Usuário excluído.', { titulo: 'Administração' });
+    } catch (e) {
+        mostrarToast(e.message || 'Erro ao excluir usuário.', { titulo: 'Administração' });
+    }
+    carregarPainelAdmin();
+}
+
+async function carregarLogsServidor() {
+    try {
+        const res = await fetch('/api/admin/logs');
+        if (!res.ok) return;
+        const logs = await res.json();
+        const container = document.getElementById('server-logs');
+        if (!container) return;
+        const isAtBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 8;
+        const linhas = Array.isArray(logs) ? logs : [];
+        container.innerHTML = '';
+        if (!linhas.length) {
+            const vazio = document.createElement('div');
+            vazio.className = 'log-empty';
+            vazio.textContent = 'Aguardando registros…';
+            container.appendChild(vazio);
+        } else {
+            linhas.forEach(linha => {
+                const div = document.createElement('div');
+                const texto = String(linha);
+                div.className = 'log-line' + ((texto.includes('EXCLUÍDO') || texto.includes('[ERRO CRÍTICO]')) ? ' is-error' : (texto.includes('[OK]') ? ' is-ok' : ''));
+                div.textContent = texto;
+                container.appendChild(div);
+            });
+        }
+        if (isAtBottom) container.scrollTop = container.scrollHeight;
+    } catch (e) {}
+}
 
 // ==========================================
 // FILTROS AVANÇADOS
@@ -276,95 +594,11 @@ async function carregarLogsServidor() { try { const res = await fetch('/api/admi
 let categoriasDB = {};
 const getSelectedValues = (id) => { const el = document.getElementById(id); return el ? Array.from(el.selectedOptions).map(opt => opt.value).filter(v => v !== 'todas') : []; };
 
-async function carregarFiltros() {
-    try {
-        const res = await fetch('/api/categorias'); categoriasDB = await res.json();
-        const sMat = document.getElementById('f-mat'); if(!sMat) return;
-        sMat.innerHTML = ''; Object.keys(categoriasDB).sort().forEach(m => { sMat.innerHTML += `<option value="${m}">${m} (${categoriasDB[m].count})</option>`; });
-        sMat.addEventListener('change', () => {
-            const mats = getSelectedValues('f-mat'); const sAss = document.getElementById('f-ass'); const sSub = document.getElementById('f-sub');
-            sAss.innerHTML = ''; sSub.innerHTML = ''; sSub.disabled = true;
-            if (mats.length > 0) { mats.forEach(mat => { Object.keys(categoriasDB[mat].assuntos).sort().forEach(a => { sAss.innerHTML += `<option value="${a}">${a} (${categoriasDB[mat].assuntos[a].count})</option>`; }); }); sAss.disabled = false; }
-        });
-        document.getElementById('f-ass').addEventListener('change', () => {
-            const mats = getSelectedValues('f-mat'); const asss = getSelectedValues('f-ass'); const sSub = document.getElementById('f-sub');
-            sSub.innerHTML = '';
-            if (asss.length > 0) { mats.forEach(mat => { asss.forEach(ass => { if(categoriasDB[mat].assuntos[ass]) { Object.keys(categoriasDB[mat].assuntos[ass].subs).sort().forEach(s => { sSub.innerHTML += `<option value="${s}">${s} (${categoriasDB[mat].assuntos[ass].subs[s]})</option>`; }); } }); }); sSub.disabled = false; }
-        });
-        renderizarHistoricoFiltros();
-    } catch(e) {}
-}
-
-async function aplicarFiltros(pagina = 1) {
-    paginaAtual = pagina;
-    const limit = document.getElementById('limite-pagina') ? document.getElementById('limite-pagina').value : 20;
-    const mats = getSelectedValues('f-mat'); const asss = getSelectedValues('f-ass'); const subs = getSelectedValues('f-sub');
-    const statusBox = document.getElementById('f-status'); const statusProg = statusBox && statusBox.value ? statusBox.value : 'todas';
-    const palavra = document.getElementById('f-busca') ? document.getElementById('f-busca').value.trim() : "";
-    
-    const feitas = Object.keys(progressoUsuario);
-    const erradas = feitas.filter(id => progressoUsuario[id].acertou === false);
-
-    const aviso = document.getElementById('aviso-aleatorio');
-    if (aviso) { (mats.length > 0 || palavra || statusProg !== 'todas') ? aviso.classList.add('hidden') : aviso.classList.remove('hidden'); }
-    
-    const payload = { pagina: paginaAtual, limite: parseInt(limit), materia: mats, assunto: asss, subassunto: subs, palavraChave: palavra, statusProgresso: statusProg, feitas_ids: feitas, erradas_ids: erradas, metadados: coletarMetadadosSelecionados(), filtrosAvancados: coletarFiltrosAvancados() };
-    if(pagina === 1 && (mats.length > 0 || palavra || statusProg !== 'todas')) { registrarHistoricoFiltro(payload); }
-
-    try {
-        const res = await fetch('/api/questoes', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
-        const dados = await res.json();
-        renderizarQuestoesUI(dados.questoes, false); renderizarPaginacaoUI(dados.total, parseInt(limit));
-        const contador=document.getElementById('questoes-count'); if(contador) contador.textContent=Number(dados.total||0).toLocaleString('pt-BR'); atualizarResumoFiltros();
-        // Mantém a posição atual da página após carregar o resultado da busca.
-    } catch(e) {}
-}
-
-function resumoVisualFiltroRecente(config = {}) {
-    const lista = valor => Array.isArray(valor) ? valor.filter(Boolean).map(String) : (valor ? [String(valor)] : []);
-    const materias = lista(config.materia);
-    const assuntos = lista(config.assunto);
-    const subassuntos = lista(config.subassunto);
-    const palavra = String(config.palavraChave || '').trim();
-    const statusLabels = { ineditas: 'Questões inéditas', feitas: 'Questões já feitas', erradas: 'Questões erradas' };
-    const status = statusLabels[config.statusProgresso] || '';
-
-    const titulo = assuntos.length ? assuntos.join(', ')
-        : materias.length ? materias.join(', ')
-        : palavra ? palavra
-        : status || 'Questões filtradas';
-
-    const detalhes = [];
-    if (assuntos.length && materias.length) detalhes.push(materias.join(', '));
-    if (subassuntos.length) detalhes.push(subassuntos.length === 1 ? subassuntos[0] : subassuntos.length + ' subassuntos');
-    if (palavra && titulo !== palavra) detalhes.push('Busca: ' + palavra);
-    if (status && titulo !== status) detalhes.push(status.replace(/^Questões /, ''));
-    return { titulo, detalhe: detalhes.slice(0, 2).join(' · ') };
-}
-
-function registrarHistoricoFiltro(f) {
-    const resumo = resumoVisualFiltroRecente(f);
-    if (!resumo.titulo.trim()) return;
-    const assinatura = JSON.stringify([resumo.titulo, resumo.detalhe]);
-    const resumoAnterior = historicoUsuario.length ? resumoVisualFiltroRecente(historicoUsuario[0].config || {}) : null;
-    if (resumoAnterior && JSON.stringify([resumoAnterior.titulo, resumoAnterior.detalhe]) === assinatura) return;
-
-    historicoUsuario = [
-        { rotulo: resumo.titulo, config: f },
-        ...historicoUsuario.filter(item => {
-            const existente = resumoVisualFiltroRecente(item.config || {});
-            return JSON.stringify([existente.titulo, existente.detalhe]) !== assinatura;
-        })
-    ].slice(0, 8);
-    syncDB('historico', historicoUsuario);
-    renderizarHistoricoFiltros();
-}
-
 function renderizarHistoricoFiltros() {
     const ctr1 = document.getElementById('historico-container');
     const ctr2 = document.getElementById('historico-container-mobile');
     const vazio = '<p class="question-recent-filter-empty">Nenhum filtro recente</p>';
-    const html = historicoUsuario.length === 0 ? vazio : historicoUsuario.map((h, i) => {
+    const html = !historicoUsuario.length ? vazio : historicoUsuario.map((h, i) => {
         const resumo = resumoVisualFiltroRecente(h.config || {});
         const titulo = textoSeguro(resumo.titulo);
         const detalhe = textoSeguro(resumo.detalhe);
@@ -377,119 +611,430 @@ function renderizarHistoricoFiltros() {
     if (ctr2) ctr2.innerHTML = html;
 }
 
-function aplicarHistorico(index) {
-    if(!historicoUsuario[index]) return; const conf = historicoUsuario[index].config;
-    if(document.getElementById('f-busca')) document.getElementById('f-busca').value = conf.palavraChave || "";
-    if(document.getElementById('f-status')) document.getElementById('f-status').value = conf.statusProgresso || "todas";
-    fetch('/api/questoes', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(conf) }).then(res => res.json()).then(dados => {
-        if(document.getElementById('aviso-aleatorio')) document.getElementById('aviso-aleatorio').classList.add('hidden');
-        renderizarQuestoesUI(dados.questoes, false); renderizarPaginacaoUI(dados.total, conf.limite);
-    });
+// ==========================================
+// CADERNOS (criação a partir dos filtros)
+// ==========================================
+function abrirModalCaderno() {
+    const modal = document.getElementById('modal-caderno');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    document.body.classList.add('overflow-hidden');
+    document.getElementById('nome-caderno')?.focus();
 }
-
-// ==========================================
-// CADERNOS
-// ==========================================
-function abrirModalCaderno() { document.getElementById('modal-caderno').classList.replace('hidden', 'flex'); document.body.classList.add('overflow-hidden'); }
-function fecharModalCaderno() { document.getElementById('modal-caderno').classList.replace('flex', 'hidden'); document.body.classList.remove('overflow-hidden'); document.getElementById('nome-caderno').value = ""; document.getElementById('qtd-caderno').value = ""; }
+function fecharModalCaderno() {
+    const modal = document.getElementById('modal-caderno');
+    if (modal) modal.classList.add('hidden');
+    document.body.classList.remove('overflow-hidden');
+    const nome = document.getElementById('nome-caderno');
+    const qtd = document.getElementById('qtd-caderno');
+    if (nome) nome.value = '';
+    if (qtd) qtd.value = '';
+}
 
 async function salvarCaderno() {
-    const nome = document.getElementById('nome-caderno').value.trim(); const qtd = parseInt(document.getElementById('qtd-caderno').value);
-    if(!nome || !qtd || qtd <= 0) return alert("Preencha nome e quantidade válida.");
-    
-    document.getElementById('btn-salvar-caderno').innerText = "Processando...";
-    const mats = getSelectedValues('f-mat'); const asss = getSelectedValues('f-ass'); const subs = getSelectedValues('f-sub');
-    const palavra = document.getElementById('f-busca') ? document.getElementById('f-busca').value.trim() : "";
-    const statusBox = document.getElementById('f-status'); const statusProg = statusBox ? statusBox.value : 'todas';
-    const feitas = Object.keys(progressoUsuario); const erradas = feitas.filter(id => progressoUsuario[id].acertou === false);
-    
-    const payload = { pagina: 1, limite: 10000, materia: mats, assunto: asss, subassunto: subs, palavraChave: palavra, statusProgresso: statusProg, feitas_ids: feitas, erradas_ids: erradas };
-    
+    const nomeEl = document.getElementById('nome-caderno');
+    const qtdEl = document.getElementById('qtd-caderno');
+    const nome = nomeEl ? nomeEl.value.trim() : '';
+    const qtd = qtdEl ? parseInt(qtdEl.value, 10) : NaN;
+    limparErroCampo(nomeEl);
+    limparErroCampo(qtdEl);
+    let valido = true;
+    if (!nome) { marcarErroCampo(nomeEl, 'Informe um nome para o caderno.'); valido = false; }
+    if (!qtd || qtd <= 0) { marcarErroCampo(qtdEl, 'Informe uma quantidade maior que zero.'); valido = false; }
+    else if (qtd > 60) { marcarErroCampo(qtdEl, 'A quantidade máxima é 60 questões por caderno.'); valido = false; }
+    if (!valido) { focarPrimeiroErro(document.getElementById('modal-caderno')); return; }
+    const btn = document.getElementById('btn-salvar-caderno');
+    definirCarregandoBotao(btn, true, 'Processando…');
     try {
-        const res = await fetch('/api/questoes', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
-        const dados = await res.json();
-        document.getElementById('btn-salvar-caderno').innerText = "Criar Caderno";
-        if (dados.questoes.length === 0) return alert("Nenhuma questão encontrada para este filtro.");
-        
-        let sorteio = dados.questoes.sort(() => 0.5 - Math.random()).slice(0, qtd);
-        cadernosUsuario.push({ id: Date.now().toString(), nome: nome, data: new Date().toLocaleDateString('pt-BR'), questoes: sorteio });
+        const carregou = await respGarantirColecoesCarregadas();
+        if (!carregou) throw new Error('Não foi possível sincronizar seus cadernos antes de salvar.');
+        const payload = montarPayloadFiltroCompleto(Math.min(10000, Math.max(qtd * 5, 1000)));
+        payload.somente_ids = true;
+        const resposta = await fetch('/api/questoes', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+        const dados = await resposta.json();
+        if (!resposta.ok || dados.erro_interno) throw new Error(dados.erro_interno || 'Não foi possível buscar questões.');
+        const encontradas = respIdsDaRespostaQuestoes(dados);
+        if (!encontradas.length) return mostrarToast('Nenhuma questão encontrada para este filtro.', { titulo: 'Caderno' });
+        const sorteio = encontradas.slice().sort(() => 0.5 - Math.random()).slice(0, qtd);
+        cadernosUsuario.push({ id: Date.now().toString(), nome: nome, data: new Date().toLocaleDateString('pt-BR'), criadaEm: Date.now(), questoes: sorteio });
         syncDB('cadernos', cadernosUsuario);
-        fecharModalCaderno(); mostrarToast(`Caderno "${nome}" criado com ${sorteio.length} questões.`);
-    } catch(e) { alert("Erro ao criar caderno."); document.getElementById('btn-salvar-caderno').innerText = "Criar Caderno"; }
+        fecharModalCaderno();
+        mostrarToast(`Caderno "${nome}" criado com ${sorteio.length} questões.`, { titulo: 'Caderno' });
+        if (document.getElementById('colecoes-browse')) renderizarColecoes();
+    } catch (e) {
+        mostrarToast(e.message || 'Erro ao criar caderno.', { titulo: 'Caderno' });
+    } finally {
+        definirCarregandoBotao(btn, false, 'Criar caderno');
+    }
 }
-
-function renderizarListaCadernos() {
-    const container = document.getElementById('lista-cadernos'); if(!container) return;
-    if (cadernosUsuario.length === 0) { container.innerHTML = `<div class="col-span-full p-10 bg-white rounded-2xl text-center text-gray-400 border border-dashed border-gray-300">Você não tem cadernos salvos. Crie um na aba de Questões.</div>`; return; }
-    container.innerHTML = cadernosUsuario.map(c => `
-        <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col hover:border-yellow-400 transition transform hover:-translate-y-1">
-            <h3 class="text-xl font-bold text-gray-900 mb-1">${c.nome}</h3><p class="text-xs text-gray-400 font-medium mb-5">Criado em ${c.data} • ${c.questoes.length} questões</p>
-            <div class="mt-auto flex gap-2">
-                <button onclick="abrirCaderno('${c.id}')" class="flex-1 bg-gray-900 hover:bg-black text-white font-bold py-3 rounded-xl text-sm transition shadow-sm">Iniciar Resolução</button>
-                <button onclick="excluirCaderno('${c.id}')" class="bg-red-50 hover:bg-red-100 text-red-600 font-bold px-4 py-3 rounded-xl text-sm transition shadow-sm"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg></button>
-            </div>
-        </div>`).reverse().join('');
-}
-
-function abrirCaderno(id) {
-    let cad = cadernosUsuario.find(c => c.id === id); if(!cad) return;
-    document.getElementById('lista-cadernos').classList.add('hidden'); document.getElementById('caderno-ativo-container').classList.remove('hidden');
-    document.getElementById('titulo-caderno-ativo').innerText = `Resolvendo: ${cad.nome}`;
-    renderizarQuestoesUI(cad.questoes, true); 
-}
-
-function fecharCaderno() { document.getElementById('lista-cadernos').classList.remove('hidden'); document.getElementById('caderno-ativo-container').classList.add('hidden'); document.getElementById('questoes-container').innerHTML = ''; }
-function excluirCaderno(id) { if(!confirm("Apagar este caderno definitivo?")) return; cadernosUsuario = cadernosUsuario.filter(c => c.id !== id); syncDB('cadernos', cadernosUsuario); renderizarListaCadernos(); }
 
 // ==========================================
 // RENDERIZAÇÃO MESTRE & ESTATÍSTICAS
 // ==========================================
-function renderizarQuestoesUI(questoes, isCaderno = false) {
-    const container = document.getElementById('questoes-container'); 
-    if(!container) return; 
-    container.innerHTML = '';
-    
-    if(!questoes || questoes.length === 0) { 
-        container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📝</div><p>Nenhuma questão encontrada com estes filtros.</p></div>'; 
-        return; 
+function renderizarQuestoesUI(questoes) {
+    const container = document.getElementById('questoes-container');
+    if (!container) return;
+    window.respQuestionCache = window.respQuestionCache || {};
+    const lista = Array.isArray(questoes) ? questoes : [];
+    lista.forEach(q => { if (q && q.id != null) window.respQuestionCache[String(q.id)] = q; });
+
+    if (!lista.length) {
+        container.innerHTML = '<div class="empty-state"><strong>Nenhuma questão encontrada</strong><p>Ajuste ou limpe os filtros para ver outras questões.</p></div>';
+        return;
     }
 
-    questoes.forEach((q, idx) => {
+    const html = lista.map(q => {
+        const id = textoSeguro(q.id);
         const status = progressoUsuario[q.id];
-        const respostaAnterior = Boolean(status && status.timestamp && status.escolhida && status.escolhida !== '-');
-        const classeResultado = respostaAnterior ? (status.acertou ? 'badge-success' : 'badge-error') : '';
-        const textoResultado = respostaAnterior ? (status.acertou ? '✓ Você acertou' : '✗ Você errou') : '';
-        
-        let textoEnunciado = q.enunciado.replace(/^Enunciado\s*:\s*/i, '');
-        let prefixoNumeracao = isCaderno ? `<span style="font-weight: 600; color: var(--color-blue); margin-right: 8px;">Questão ${idx + 1}:</span>` : '';
+        const respondida = Boolean(status && status.timestamp && status.escolhida && status.escolhida !== '-');
+        const enunciado = limparQuebrasTexto(String(q.enunciado || '')).replace(/^Enunciado\s*:\s*/i, '');
+        const alternativas = Array.isArray(q.alternativas) ? q.alternativas.map(a => limparQuebrasTexto(String(a))) : [];
+        const gabarito = String(q.gabarito_letra || '').trim();
+        const temas = Array.isArray(q.temas_dinamicos) ? q.temas_dinamicos.filter(Boolean) : [];
+        const favorito = favoritosUsuario.some(item => String(item.id) === String(q.id));
+        const tipoLabels = { multipla_escolha: 'Múltipla escolha', certo_errado: 'Certo / Errado', discursiva: 'Discursiva' };
+        const tipo = tipoLabels[String(q.tipo_questao || '')] || '';
+        const anulada = q.anulada === true || q.anulada === 'true';
 
-        let alts = `<div id="alts-${q.id}" style="margin: 16px 0;">`;
-        q.alternativas.forEach(alt => {
-            const letra = alt.charAt(0);
-            alts += `<button id="btn-${q.id}-${letra}" onclick="responderMestre('${q.id}', '${letra}', '${q.gabarito_letra}')" class="question-option">${alt}</button>`;
-        });
-        alts += `</div>`;
+        const letras = alternativas.map(alt => {
+            const texto = alt;
+            const letra = texto.trim().charAt(0);
+            let classe = 'question-option';
+            let extra = '';
+            if (respondida) {
+                if (letra === gabarito) classe += ' is-correct';
+                else if (letra === status.escolhida) classe += ' is-wrong';
+                else classe += ' is-dimmed';
+                extra = ' disabled';
+            }
+            return `<button type="button" id="btn-${id}-${textoSeguro(letra)}" class="${classe}"${extra} onclick="responderMestre('${id}', '${textoSeguro(letra)}', '${textoSeguro(gabarito)}')">${textoSeguro(texto)}</button>`;
+        }).join('');
 
-        const btnReport = `<button type="button" onclick="document.getElementById('report-box-${q.id}').classList.toggle('hidden')" class="btn" style="font-size: 13px; padding: 6px 12px;" title="Reportar erro">⚑ Reportar</button>`;
-        const boxReport = `<div id="report-box-${q.id}" class="hidden" style="margin-top: 12px; padding: 12px; background: var(--callout-red); border-radius: var(--radius-md);"><p style="font-size: 13px; font-weight: 600; margin-bottom: 8px;">Reportar problema</p><textarea id="texto-report-${q.id}" rows="2" placeholder="Ex: Gabarito incorreto..." style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); font-size: 13px; resize: none;"></textarea><div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;"><button onclick="document.getElementById('report-box-${q.id}').classList.add('hidden')" class="btn" style="font-size: 13px;">Cancelar</button><button onclick="enviarReporte('${q.id}')" class="btn" style="font-size: 13px; background: var(--color-red); color: white; border-color: var(--color-red);">Enviar</button></div></div>`;
-        
-        const btnRes = `<div style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-subtle); display: flex; gap: 8px; align-items: center;"><button type="button" onclick="mostrarResolucao('${q.id}', false)" class="btn" style="font-size: 13px;">Ver resolução</button>${btnReport}</div>`;
-        
-        const comHtml = `<div id="com-${q.id}" class="hidden" style="margin-top: 12px; padding: 12px; background: var(--callout-blue); border-radius: var(--radius-md);"><p style="font-weight: 600; margin-bottom: 8px;">Gabarito: ${q.gabarito_letra}</p><p id="comentario-${q.id}" style="font-size: 14px; line-height: 1.6;">${q.comentario || ''}</p></div>`;
+        const resultadoTag = respondida
+            ? `<span id="resultado-questao-${id}" class="question-result-tag ${status.acertou ? 'question-result-correct' : 'question-result-wrong'}" role="status" aria-live="polite">${status.acertou ? 'Você acertou' : 'Você errou'}</span>`
+            : `<span id="resultado-questao-${id}" class="question-result-tag hidden" role="status" aria-live="polite"></span>`;
 
-        const badge = `<div style="display: inline-block; padding: 2px 8px; background: var(--callout-blue); border-radius: var(--radius-sm); font-size: 12px; margin-bottom: 12px;">${q.temas_dinamicos.join(' • ')}</div>`;
-        const resultadoTag = respostaAnterior ? `<div id="resultado-questao-${q.id}" class="badge ${classeResultado}" role="status" aria-live="polite">${textoResultado}</div>` : '';
+        const selo = [
+            tipo ? `<span class="badge badge-neutral">${textoSeguro(tipo)}</span>` : '',
+            anulada ? '<span class="badge badge-warning">Anulada</span>' : ''
+        ].filter(Boolean).join('');
 
-        container.innerHTML += `<div class="question-card">
-            ${resultadoTag}
-            ${badge}
-            <div class="question-statement">${prefixoNumeracao}${textoEnunciado}</div>
-            ${alts}
-            ${btnRes}
-            ${boxReport}
-            ${comHtml}
-        </div>`;
-    });
+        return `<article class="question-card" data-question-id="${id}">
+            <div class="question-meta">
+                <div class="chips">
+                    ${temas.map(t => `<span class="tema-dinamico-badge">${textoSeguro(t)}</span>`).join('')}
+                    ${selo}
+                </div>
+                ${resultadoTag}
+            </div>
+            <div class="question-statement"><span class="question-number">#${id}</span>${textoSeguro(enunciado)}</div>
+            <div id="alts-${id}" class="question-options">${letras}</div>
+            <div class="question-controls-footer">
+                <div class="resp-question-actions">
+                    <button type="button" class="resp-question-action" onclick="mostrarResolucao('${id}', false)">Ver resolução</button>
+                    <button type="button" class="resp-question-action" onclick="document.getElementById('report-box-${id}').classList.toggle('hidden')">Reportar</button>
+                </div>
+                <div class="resp-question-actions">
+                    <button type="button" class="resp-question-action" data-question-action="history" data-question-id="${id}" title="Ver histórico da questão ${id}" aria-label="Ver histórico da questão ${id}">Histórico</button>
+                    <button type="button" class="resp-question-favorite${favorito ? ' is-favorite' : ''}" data-question-action="favorite" data-question-id="${id}" aria-pressed="${favorito}" aria-label="${favorito ? 'Remover dos favoritos' : 'Favoritar questão'}"><img src="/static/icons/icon-${favorito ? 'star-filled' : 'star'}.svg" alt=""></button>
+                </div>
+            </div>
+            <div id="report-box-${id}" class="report-box hidden">
+                <p>Reportar problema nesta questão</p>
+                <textarea id="texto-report-${id}" rows="2" placeholder="Ex.: gabarito incorreto, enunciado incompleto..."></textarea>
+                <div class="report-actions">
+                    <button type="button" class="btn btn-sm" onclick="document.getElementById('report-box-${id}').classList.add('hidden')">Cancelar</button>
+                    <button type="button" class="btn btn-sm btn-danger" onclick="enviarReporte('${id}')">Enviar reporte</button>
+                </div>
+            </div>
+            <div id="com-${id}" class="question-resolution hidden"><p class="question-resolution-title">Resolução</p><p id="comentario-${id}" class="question-resolution-body"></p></div>
+        </article>`;
+    }).join('');
+
+    container.innerHTML = html;
+    window.ultimasQuestoesFiltradas = lista;
+}
+
+// ==========================================
+// MODO QUESTÃO INDIVIDUAL (uma por vez)
+// ==========================================
+let modoFazendoQuestoes = false;
+let origemQuizQuestoes = 'filtros';
+let idsFazendoQuestoes = [];
+let indiceFazendoQuestoes = 0;
+let eliminadasQuiz = {};   // id -> Set de letras eliminadas (tesoura)
+let escolhaQuiz = {};      // id -> letra escolhida
+let quizAcertou = null;
+
+function iniciarFazerQuestoes(listaInformada, origem = 'filtros') {
+    const lista = Array.isArray(listaInformada) ? listaInformada : (window.ultimasQuestoesFiltradas || []);
+    if (!lista.length) { mostrarToast('Aplique filtros primeiro para ter questões para fazer.', { titulo: 'Questões' }); return; }
+    idsFazendoQuestoes = lista.map(q => String(q.id));
+    indiceFazendoQuestoes = 0;
+    modoFazendoQuestoes = true;
+    origemQuizQuestoes = origem === 'colecao' ? 'colecao' : 'filtros';
+    escolhaQuiz = {}; eliminadasQuiz = {}; quizAcertou = null;
+    // Popula o cache para que cada questão individual encontre seus dados (enunciado, gabarito, comentário).
+    lista.forEach(q => { if (q && q.id != null) { window.respQuestionCache = window.respQuestionCache || {}; window.respQuestionCache[String(q.id)] = q; } });
+    const panel = document.getElementById('question-filter-panel');
+    const container = document.getElementById('questoes-container');
+    const pag = document.getElementById('paginacao-container');
+    const modo = document.getElementById('modo-fazer-questoes');
+    const btnRetomar = document.getElementById('btn-retomar-quiz');
+    const cabecalhoColecao = document.querySelector('#colecao-ativa .active-collection-head');
+    const voltarLabel = document.getElementById('quiz-voltar-label');
+    if (voltarLabel) voltarLabel.textContent = origemQuizQuestoes === 'colecao' ? 'Voltar ao caderno' : 'Voltar aos filtros';
+    if (panel) panel.classList.add('hidden');
+    if (container) container.classList.add('hidden');
+    if (pag) pag.classList.add('hidden');
+    if (cabecalhoColecao && origemQuizQuestoes === 'colecao') cabecalhoColecao.classList.add('hidden');
+    if (modo) modo.classList.remove('hidden');
+    if (btnRetomar) btnRetomar.hidden = true;
+    renderizarQuestaoQuiz();
+}
+
+function sairFazerQuestoes() {
+    // Não reseta o quiz em andamento: apenas volta para a tela de filtros.
+    modoFazendoQuestoes = false;
+    const panel = document.getElementById('question-filter-panel');
+    const container = document.getElementById('questoes-container');
+    const pag = document.getElementById('paginacao-container');
+    const modo = document.getElementById('modo-fazer-questoes');
+    const btnRetomar = document.getElementById('btn-retomar-quiz');
+    const cabecalhoColecao = document.querySelector('#colecao-ativa .active-collection-head');
+    if (panel) panel.classList.remove('hidden');
+    if (container) container.classList.remove('hidden');
+    if (pag) pag.classList.remove('hidden');
+    if (modo) modo.classList.add('hidden');
+    if (cabecalhoColecao && origemQuizQuestoes === 'colecao') cabecalhoColecao.classList.remove('hidden');
+    if (btnRetomar && idsFazendoQuestoes && idsFazendoQuestoes.length) btnRetomar.hidden = false;
+}
+
+function voltarFazerQuestoes() {
+    // Retorna ao quiz em andamento sem resetar nada.
+    if (!idsFazendoQuestoes || !idsFazendoQuestoes.length) return;
+    modoFazendoQuestoes = true;
+    const panel = document.getElementById('question-filter-panel');
+    const container = document.getElementById('questoes-container');
+    const pag = document.getElementById('paginacao-container');
+    const modo = document.getElementById('modo-fazer-questoes');
+    const btnRetomar = document.getElementById('btn-retomar-quiz');
+    if (panel) panel.classList.add('hidden');
+    if (container) container.classList.add('hidden');
+    if (pag) pag.classList.add('hidden');
+    if (modo) modo.classList.remove('hidden');
+    if (btnRetomar) btnRetomar.hidden = true;
+    renderizarQuestaoQuiz();
+}
+
+// Garante que a página de questões abra sempre na tela de filtros,
+// descartando qualquer quiz anterior (inclusive ao voltar pelo histórico/bfcache).
+function resetarModoQuestoesParaFiltros() {
+    modoFazendoQuestoes = false;
+    origemQuizQuestoes = 'filtros';
+    idsFazendoQuestoes = [];
+    indiceFazendoQuestoes = 0;
+    escolhaQuiz = {}; eliminadasQuiz = {}; quizAcertou = null;
+    const btnRetomar = document.getElementById('btn-retomar-quiz');
+    if (btnRetomar) btnRetomar.hidden = true;
+    const modo = document.getElementById('modo-fazer-questoes');
+    if (modo) modo.classList.add('hidden');
+    const panel = document.getElementById('question-filter-panel');
+    if (panel) panel.classList.remove('hidden');
+    const container = document.getElementById('questoes-container');
+    if (container) container.classList.remove('hidden');
+    const pag = document.getElementById('paginacao-container');
+    if (pag) pag.classList.remove('hidden');
+}
+
+async function renderizarQuestaoQuiz() {
+    const id = idsFazendoQuestoes[indiceFazendoQuestoes];
+    const total = idsFazendoQuestoes.length;
+    const elIndice = document.getElementById('quiz-indice');
+    const elTotal = document.getElementById('quiz-total');
+    if (elIndice) elIndice.textContent = indiceFazendoQuestoes + 1;
+    if (elTotal) elTotal.textContent = total;
+    const btnAnt = document.getElementById('btn-quiz-anterior');
+    const btnProx = document.getElementById('btn-quiz-proximo');
+    if (btnAnt) btnAnt.disabled = indiceFazendoQuestoes === 0;
+    if (btnProx) btnProx.disabled = indiceFazendoQuestoes === total - 1;
+    const btnResp = document.getElementById('btn-quiz-responder');
+    if (btnResp) btnResp.disabled = false;
+    const boxRes = document.getElementById('quiz-resolucao');
+    if (boxRes) boxRes.classList.add('hidden');
+    const fb = document.getElementById('quiz-feedback');
+    if (fb) fb.classList.add('hidden');
+    const tag = document.getElementById('quiz-status-tag');
+    if (tag) tag.classList.add('hidden');
+
+    let q = (window.respQuestionCache || {})[String(id)];
+    if (!q) {
+        q = (window.ultimasQuestoesFiltradas || []).find(x => String(x.id) === String(id)) || null;
+    }
+    if (!q) {
+        try {
+            const r = await fetch(`/api/questoes/${encodeURIComponent(String(id))}`);
+            if (r.ok) {
+                q = await r.json();
+                window.respQuestionCache = window.respQuestionCache || {};
+                window.respQuestionCache[String(id)] = q;
+            }
+        } catch {}
+    }
+    if (!q) return;
+
+    const enunciado = limparQuebrasTexto(String(q.enunciado || '')).replace(/^Enunciado\s*:\s*/i, '');
+    const alternativas = Array.isArray(q.alternativas) ? q.alternativas.map(a => limparQuebrasTexto(String(a))) : [];
+    const gabarito = String(q.gabarito_letra || '').trim();
+    const tipoLabels = { multipla_escolha: 'Múltipla escolha', certo_errado: 'Certo / Errado', discursiva: 'Discursiva' };
+    const tipo = tipoLabels[String(q.tipo_questao || '')] || '';
+    const favorito = favoritosUsuario.some(item => String(item.id) === String(q.id));
+
+    document.getElementById('quiz-enunciado').textContent = enunciado;
+    document.getElementById('quiz-tipo').textContent = tipo || 'Questão';
+    const btnFav = document.getElementById('btn-quiz-favorito');
+    if (btnFav) {
+        btnFav.innerHTML = `<img src="/static/icons/icon-${favorito ? 'star-filled' : 'star'}.svg" alt="">`;
+        btnFav.setAttribute('aria-label', favorito ? 'Remover dos favoritos' : 'Favoritar questão');
+        btnFav.onclick = alternarFavoritoQuiz;
+    }
+
+    const elim = eliminadasQuiz[String(id)] || new Set();
+    const st = progressoUsuario[String(id)];
+    const respondida = Boolean(st && st.timestamp && st.escolhida && st.escolhida !== '-');
+    const escolhida = respondida ? String(st.escolhida) : escolhaQuiz[String(id)];
+
+    const html = alternativas.map((alt) => {
+        const texto = String(alt);
+        const letra = texto.trim().charAt(0);
+        const eliminada = elim.has(letra);
+        const selecionada = escolhida === letra;
+        let classe = 'quiz-option';
+        let extra = '';
+        if (respondida) {
+            if (letra === gabarito) classe += ' is-correct';
+            else if (letra === String(st.escolhida)) classe += ' is-wrong';
+            else classe += ' is-dimmed';
+            extra = ' disabled';
+        } else {
+            if (eliminada) { classe += ' is-dimmed'; extra = ' disabled'; }
+            if (selecionada) classe += ' is-selected';
+        }
+        return `<div style="display:flex;align-items:center;position:relative;"><button type="button" class="${classe}" onclick="selecionarAlternativaQuiz('${textoSeguro(id)}', '${textoSeguro(letra)}')"${extra}>${textoSeguro(texto)}</button><button type="button" class="tesoura${eliminada ? ' eliminada' : ''}" onclick="eliminarAlternativaQuiz('${textoSeguro(id)}', '${textoSeguro(letra)}')" aria-label="Eliminar alternativa ${letra}"><img src="/static/icons/icon-scissors.svg" alt=""></button></div>`;
+    }).join('');
+
+    document.getElementById('quiz-alternativas').innerHTML = html;
+    aplicarEstadoRespondidoQuiz(id, q);
+}
+
+function aplicarEstadoRespondidoQuiz(id, q) {
+    const st = progressoUsuario[String(id)];
+    if (!st || !st.timestamp || !st.escolhida || st.escolhida === '-') return false;
+    const gabarito = String((q || {}).gabarito_letra || '').trim();
+    const acertou = Boolean(st.acertou);
+    const tag = document.getElementById('quiz-status-tag');
+    if (tag) {
+        tag.className = 'question-result-tag ' + (acertou ? 'question-result-correct' : 'question-result-wrong');
+        tag.textContent = acertou ? 'Você acertou' : 'Você errou';
+        tag.classList.remove('hidden');
+    }
+    const btnResp = document.getElementById('btn-quiz-responder');
+    if (btnResp) btnResp.disabled = true;
+    const fb = document.getElementById('quiz-feedback');
+    if (fb) {
+        fb.className = 'callout callout-' + (acertou ? 'green' : 'red');
+        fb.innerHTML = `<strong>${acertou ? 'Correto!' : 'Errou.'}</strong> Gabarito: <strong>${textoSeguro(gabarito)}</strong>.`;
+        fb.classList.remove('hidden');
+    }
+    return true;
+}
+
+function selecionarAlternativaQuiz(id, letra) {
+    escolhaQuiz[String(id)] = letra;
+    const btnResp = document.getElementById('btn-quiz-responder');
+    if (btnResp) btnResp.disabled = false;
+    renderizarQuestaoQuiz();
+}
+
+function eliminarAlternativaQuiz(id, letra) {
+    const key = String(id);
+    if (!eliminadasQuiz[key]) eliminadasQuiz[key] = new Set();
+    eliminadasQuiz[key].add(letra);
+    delete escolhaQuiz[key];
+    renderizarQuestaoQuiz();
+}
+
+function responderQuestaoAtual() {
+    const id = idsFazendoQuestoes[indiceFazendoQuestoes];
+    let q = (window.respQuestionCache || {})[String(id)];
+    if (!q) q = (window.ultimasQuestoesFiltradas || []).find(x => String(x.id) === String(id)) || null;
+    if (!q) return;
+    const gabarito = String(q.gabarito_letra || '').trim();
+    const escolhida = escolhaQuiz[String(id)];
+    if (!escolhida) { mostrarToast('Escolha uma alternativa antes de responder.', { titulo: 'Questão' }); return; }
+    const acertou = escolhida === gabarito;
+    quizAcertou = acertou;
+    const agora = Date.now();
+    progressoUsuario[id] = { acertou, escolhida, timestamp: agora };
+    tentativasUsuario.unshift({ id: String(id), escolhida, correta: gabarito, acertou, timestamp: agora });
+    if (tentativasUsuario.length > 1000) tentativasUsuario = tentativasUsuario.slice(0, 1000);
+    // Atualiza a tela imediatamente e sincroniza em segundo plano.
+    atualizarNumerosEstatisticas();
+    renderizarQuestaoQuiz();
+    syncDB('progresso', progressoUsuario);
+    syncDB('tentativas', tentativasUsuario);
+}
+
+async function mostrarResolucaoAtual() {
+    const id = idsFazendoQuestoes[indiceFazendoQuestoes];
+    let q = (window.respQuestionCache || {})[String(id)];
+    if (!q) q = (window.ultimasQuestoesFiltradas || []).find(x => String(x.id) === String(id)) || null;
+    if (!q) return;
+    const host = document.getElementById('quiz-comentario');
+    const box = document.getElementById('quiz-resolucao');
+    if (box) box.classList.remove('hidden');
+    if (Object.prototype.hasOwnProperty.call(q, 'comentario')) {
+        const comentario = String(q.comentario || '').trim();
+        if (host) host.textContent = comentario ? limparQuebrasTexto(comentario) : 'Não há resolução cadastrada para esta questão.';
+        return;
+    }
+    if (host) host.textContent = 'Carregando resolução…';
+    try {
+        const response = await fetch(`/api/questao-resolucao/${encodeURIComponent(String(id))}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.erro || 'Não foi possível carregar a resolução.');
+        const comentario = String(data.comentario || '').trim();
+        q.comentario = comentario;
+        if (host) host.textContent = comentario ? limparQuebrasTexto(comentario) : 'Não há resolução cadastrada para esta questão.';
+    } catch (error) {
+        if (host) host.textContent = 'Não foi possível carregar a resolução. Tente novamente.';
+    }
+}
+
+function proximaQuestao() {
+    if (indiceFazendoQuestoes < idsFazendoQuestoes.length - 1) {
+        indiceFazendoQuestoes += 1;
+        renderizarQuestaoQuiz();
+    }
+}
+
+function questaoAnterior() {
+    if (indiceFazendoQuestoes > 0) {
+        indiceFazendoQuestoes -= 1;
+        renderizarQuestaoQuiz();
+    }
+}
+
+function alternarFavoritoQuiz() {
+    const id = idsFazendoQuestoes[indiceFazendoQuestoes];
+    alternarFavoritoQuestao(id);
+    renderizarQuestaoQuiz();
+}
+
+function reportarQuestaoAtual() {
+    const id = idsFazendoQuestoes[indiceFazendoQuestoes];
+    const box = document.getElementById(`report-box-${id}`);
+    if (box) box.classList.toggle('hidden');
 }
 
 function atualizarTagResultadoQuestao(id) {
@@ -497,168 +1042,558 @@ function atualizarTagResultadoQuestao(id) {
     const status = progressoUsuario[id];
     if (!tag || !status || !status.escolhida || status.escolhida === '-') return;
     tag.className = 'question-result-tag ' + (status.acertou ? 'question-result-correct' : 'question-result-wrong');
-    tag.textContent = status.acertou ? 'Você Acertou' : 'Você Errou';
+    tag.textContent = status.acertou ? 'Você acertou' : 'Você errou';
 }
 
 function responderMestre(id, escolhida, correta) {
-    tentativasUsuario.unshift({id:String(id),escolhida:escolhida,correta:correta,acertou:(escolhida===correta),timestamp:Date.now()}); if(tentativasUsuario.length>1000)tentativasUsuario=tentativasUsuario.slice(0,1000); syncDB('tentativas',tentativasUsuario);
-    progressoUsuario[id] = { acertou: (escolhida === correta), escolhida: escolhida, timestamp: Date.now() }; syncDB('progresso', progressoUsuario);
+    const acertou = escolhida === correta;
+    tentativasUsuario.unshift({ id: String(id), escolhida: escolhida, correta: correta, acertou: acertou, timestamp: Date.now() });
+    if (tentativasUsuario.length > 1000) tentativasUsuario = tentativasUsuario.slice(0, 1000);
+    syncDB('tentativas', tentativasUsuario);
+    progressoUsuario[id] = { acertou: acertou, escolhida: escolhida, timestamp: Date.now() };
+    syncDB('progresso', progressoUsuario);
     atualizarTagResultadoQuestao(id);
-    const botoes = document.getElementById(`alts-${id}`).getElementsByTagName('button');
-    for (let btn of botoes) {
-        btn.disabled = true; btn.classList.add('cursor-not-allowed', 'opacity-80'); btn.classList.remove('hover:border-green-400', 'hover:bg-white', 'text-gray-800');
-        const letraBtn = btn.id.split('-').pop();
-        if (letraBtn === correta) { btn.classList.add('bg-green-50', 'border-green-400', 'text-green-900', 'font-bold'); btn.classList.remove('bg-gray-50', 'border-gray-200', 'font-medium'); }
-        else if (letraBtn === escolhida && escolhida !== correta) { btn.classList.add('bg-red-50', 'border-red-300', 'text-red-900', 'font-bold'); btn.classList.remove('bg-gray-50', 'border-gray-200', 'font-medium'); }
-        else { btn.classList.add('text-gray-400'); }
+    const alts = document.getElementById(`alts-${id}`);
+    if (alts) {
+        Array.from(alts.querySelectorAll('button')).forEach(btn => {
+            btn.disabled = true;
+            const letra = btn.id.split('-').pop();
+            btn.classList.remove('is-correct', 'is-wrong', 'is-dimmed');
+            if (letra === correta) btn.classList.add('is-correct');
+            else if (letra === escolhida) btn.classList.add('is-wrong');
+            else btn.classList.add('is-dimmed');
+        });
     }
-    mostrarResolucao(id, true); atualizarNumerosEstatisticas();
+    mostrarResolucao(id, true);
+    atualizarNumerosEstatisticas();
 }
 
 async function mostrarResolucao(id, autoAberta = false) {
     const box = document.getElementById(`com-${id}`);
     if (!box) return;
     box.classList.remove('hidden');
-
     const host = document.getElementById(`comentario-${id}`);
     if (!host || host.dataset.resolutionLoaded === 'true' || host.dataset.resolutionLoading === 'true') return;
-
     const cachedQuestion = (window.respQuestionCache || {})[String(id)];
-    const savedComment = cachedQuestion && typeof cachedQuestion.comentario === 'string'
-        ? cachedQuestion.comentario : '';
-    if (savedComment.trim()) {
-        host.innerHTML = savedComment;
+    if (cachedQuestion && Object.prototype.hasOwnProperty.call(cachedQuestion, 'comentario')) {
+        const savedComment = String(cachedQuestion.comentario || '').trim();
+        host.textContent = savedComment ? limparQuebrasTexto(savedComment) : 'Não há resolução cadastrada para esta questão.';
         host.dataset.resolutionLoaded = 'true';
         return;
     }
-
     host.textContent = 'Carregando resolução…';
     host.dataset.resolutionLoading = 'true';
     try {
         const response = await fetch(`/api/questao-resolucao/${encodeURIComponent(String(id))}`);
         const data = await response.json();
         if (!response.ok) throw new Error(data.erro || 'Não foi possível carregar a resolução.');
-        const comentario = String(data.comentario || '');
-        host.innerHTML = comentario || 'Não há resolução cadastrada para esta questão.';
+        const comentario = String(data.comentario || '').trim();
+        host.textContent = comentario ? limparQuebrasTexto(comentario.trim()) : 'Não há resolução cadastrada para esta questão.';
         if (cachedQuestion) cachedQuestion.comentario = comentario;
         host.dataset.resolutionLoaded = 'true';
     } catch (error) {
-        host.textContent = 'Não foi possível carregar a resolução. Clique em “Ver Resolução” para tentar novamente.';
+        host.textContent = 'Não foi possível carregar a resolução. Tente novamente.';
     } finally {
         host.dataset.resolutionLoading = 'false';
     }
 }
 
-async function enviarReporte(id) { const tb = document.getElementById(`texto-report-${id}`); const motivo = tb.value.trim(); if (!motivo) return alert("Descreva o erro."); try { await fetch('/api/reportar', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: id, motivo: motivo, usuario: currentUser }) }); document.getElementById(`report-box-${id}`).classList.add('hidden'); tb.value = ''; alert("Erro reportado na nuvem com sucesso!"); } catch(e) {} }
+async function enviarReporte(id) {
+    const tb = document.getElementById(`texto-report-${id}`);
+    if (!tb) return;
+    const motivo = tb.value.trim();
+    if (!motivo) return mostrarToast('Descreva o problema encontrado.', { titulo: 'Reporte' });
+    try {
+        const res = await fetch('/api/reportar', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: id, motivo: motivo, usuario: currentUser }) });
+        if (!res.ok) throw new Error('Não foi possível enviar o reporte.');
+        document.getElementById(`report-box-${id}`)?.classList.add('hidden');
+        tb.value = '';
+        mostrarToast('Reporte enviado com sucesso.', { titulo: 'Reporte' });
+    } catch (e) {
+        mostrarToast(e.message || 'Erro ao enviar o reporte.', { titulo: 'Reporte' });
+    }
+}
 
 function atualizarNumerosEstatisticas() {
-    const ids = Object.keys(progressoUsuario); 
-    let acertos = 0; 
-    ids.forEach(id => { if (progressoUsuario[id].acertou) acertos++; });
-    let erros = ids.length - acertos;
-    
-    if(document.getElementById('stat-total')) document.getElementById('stat-total').innerText = ids.length;
-    if(document.getElementById('stat-acertos')) document.getElementById('stat-acertos').innerText = acertos;
-    if(document.getElementById('stat-erros')) document.getElementById('stat-erros').innerText = erros;
-
-    let taxa = ids.length > 0 ? Math.round((acertos / ids.length) * 100) : 0;
-    let gauge = document.getElementById('gauge-arc');
-    let txtTaxa = document.getElementById('stat-taxa');
-    
-    if (gauge && txtTaxa) {
-        txtTaxa.innerText = `${taxa}%`;
-        let offset = 125.6 - (125.6 * (taxa / 100));
-        gauge.style.strokeDashoffset = offset;
-        
-        if (taxa < 50) { gauge.setAttribute('stroke', '#EF4444'); txtTaxa.classList.replace('text-gray-800', 'text-red-600'); }
-        else if (taxa < 75) { gauge.setAttribute('stroke', '#F59E0B'); txtTaxa.classList.replace('text-gray-800', 'text-yellow-600'); }
-        else { gauge.setAttribute('stroke', '#10B981'); txtTaxa.classList.replace('text-gray-800', 'text-green-600'); }
+    const ids = Object.keys(progressoUsuario || {});
+    let acertos = 0;
+    ids.forEach(id => { if (progressoUsuario[id] && progressoUsuario[id].acertou) acertos++; });
+    const erros = ids.length - acertos;
+    const taxa = ids.length > 0 ? Math.round((acertos / ids.length) * 100) : 0;
+    const setText = (id, valor) => { const el = document.getElementById(id); if (el) el.textContent = valor; };
+    setText('stat-total', ids.length);
+    setText('stat-acertos', acertos);
+    setText('stat-erros', erros);
+    setText('stat-taxa', `${taxa}%`);
+    setText('perfil-stat-total', ids.length);
+    setText('perfil-stat-taxa', `${taxa}%`);
+    const gauge = document.getElementById('gauge-arc');
+    if (gauge) {
+        gauge.style.strokeDashoffset = 125.6 - (125.6 * (taxa / 100));
+        gauge.setAttribute('stroke', taxa < 50 ? '#CF5148' : (taxa < 75 ? '#D27B2D' : '#50946E'));
     }
 }
 
 function renderizarPaginacaoUI(total, limit) {
-    const container = document.getElementById('paginacao-container'); if(!container) return; container.innerHTML = '';
-    const totalPags = Math.ceil(total / limit); if (totalPags <= 1) return;
-    if (paginaAtual > 1) container.innerHTML += `<button onclick="aplicarFiltros(${paginaAtual - 1})" class="px-4 py-2 border border-gray-200 rounded-xl hover:bg-gray-50 transition shadow-sm font-bold">« Anterior</button>`;
-    
-    let mostrouUltima = false;
+    const container = document.getElementById('paginacao-container');
+    if (!container) return;
+    container.innerHTML = '';
+    const totalPags = Math.ceil(Number(total || 0) / Number(limit || 20));
+    if (totalPags <= 1) return;
+    const partes = [];
+    if (paginaAtual > 1) partes.push(`<button type="button" class="page-btn" onclick="aplicarFiltros(${paginaAtual - 1})" aria-label="Página anterior"><img src="/static/icons/icon-arrow-left.svg" alt=""> Anterior</button>`);
+    let anterior = 0;
     for (let i = 1; i <= totalPags; i++) {
-        if (i <= 3 || i === paginaAtual || i === paginaAtual - 1 || i === paginaAtual + 1) {
-            const active = (i === paginaAtual) ? 'bg-green-600 text-white font-black border-green-600' : 'bg-white hover:bg-gray-50 text-gray-700 font-bold border-gray-200';
-            container.innerHTML += `<button onclick="aplicarFiltros(${i})" class="w-10 h-10 border rounded-xl transition shadow-sm ${active}">${i}</button>`;
-        } else if (i === 4 && paginaAtual < 3) { container.innerHTML += `<span class="px-2 text-gray-400 self-center">...</span>`; mostrouUltima = true; break;
-        } else if (i > paginaAtual + 1 && i < totalPags) { if (!mostrouUltima) { container.innerHTML += `<span class="px-2 text-gray-400 self-center">...</span>`; mostrouUltima = true; } }
+        const mostrar = i <= 2 || i === totalPags || Math.abs(i - paginaAtual) <= 1;
+        if (!mostrar) continue;
+        if (anterior && i - anterior > 1) partes.push('<span class="page-ellipsis">…</span>');
+        partes.push(`<button type="button" class="page-btn${i === paginaAtual ? ' is-active' : ''}" onclick="aplicarFiltros(${i})"${i === paginaAtual ? ' aria-current="page"' : ''}>${i}</button>`);
+        anterior = i;
     }
-    if (mostrouUltima || paginaAtual < totalPags - 1) container.innerHTML += `<button onclick="aplicarFiltros(${totalPags})" class="w-10 h-10 border border-gray-200 rounded-xl hover:bg-gray-50 transition shadow-sm font-bold">${totalPags}</button>`;
-    if (paginaAtual < totalPags) container.innerHTML += `<button onclick="aplicarFiltros(${paginaAtual + 1})" class="px-4 py-2 border border-gray-200 rounded-xl hover:bg-gray-50 transition shadow-sm font-bold">Próxima »</button>`;
+    if (paginaAtual < totalPags) partes.push(`<button type="button" class="page-btn" onclick="aplicarFiltros(${paginaAtual + 1})" aria-label="Próxima página">Próxima <img src="/static/icons/icon-arrow-right.svg" alt=""></button>`);
+    container.innerHTML = partes.join('');
 }
 
 async function gerarPDF() {
-    alert("Iniciando geração do PDF...");
-    const { jsPDF } = window.jspdf; const doc = new jsPDF();
-    const payload = { pagina: 1, limite: 100, materia: getSelectedValues('f-mat') };
-    const res = await fetch('/api/questoes', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
-    const dados = await res.json();
-    let y = 20; let gabaritoArr = [];
-    doc.setFontSize(16); doc.text("RESPdi - Simulado", 10, y); y += 10; doc.setFontSize(10);
-    dados.questoes.forEach((q, idx) => {
-        gabaritoArr.push([idx + 1, q.gabarito_letra]);
-        let textoQuestao = `Questao ${idx + 1}: ${q.enunciado.replace(/^Enunciado\s*:\s*/i, '')}\n`;
-        q.alternativas.forEach(alt => textoQuestao += `${alt}\n`);
-        const lines = doc.splitTextToSize(textoQuestao, 180);
-        if (y + (lines.length * 5) > 280) { doc.addPage(); y = 20; }
-        doc.text(lines, 10, y); y += (lines.length * 5) + 10;
-    });
-    doc.addPage(); doc.text("Gabarito do Simulado", 10, 20);
-    doc.autoTable({ startY: 30, head: [['Questao', 'Alternativa Correta']], body: gabaritoArr });
-    doc.save("Simulado_RESPdi.pdf");
+    if (!window.jspdf || !window.jspdf.jsPDF || !window.jspdf.jsPDF.API.autoTable) {
+        mostrarToast('Geração de PDF não está disponível nesta versão.', { titulo: 'PDF' });
+        return;
+    }
+    mostrarToast('Gerando PDF do simulado…', { titulo: 'PDF' });
 }
 
-document.addEventListener("DOMContentLoaded", async () => {
-    if (currentUser !== 'visitante') {
+async function carregarDadosUsuarioRemoto(opcoes = {}) {
+    if (currentUser === 'visitante') return false;
+    const completo = Boolean(opcoes.completo);
+    if (completo && respSyncCompletoPromise) return respSyncCompletoPromise;
+    const url = completo
+        ? `/api/sync/${encodeURIComponent(currentUser)}`
+        : `/api/sync/${encodeURIComponent(currentUser)}?escopo=leve`;
+    const campos = completo ? Object.keys(RESP_USER_DATA_DEFAULTS) : RESP_USER_DATA_CAMPOS_LEVES;
+    const tarefa = (async () => {
         try {
-            let data = respReadUserDataCache();
-            if (!data) {
-                const res = await fetch(`/api/sync/${currentUser}`);
-                if (!res.ok) throw new Error('Não foi possível carregar os dados da conta.');
-                data = await res.json();
-                respWriteUserDataCache(data);
-            }
-            progressoUsuario = data.progresso || {};
-            cadernosUsuario = data.cadernos || [];
-            historicoUsuario = data.historico || [];
-            listasUsuario = data.listas || [];
-            simuladosUsuario = data.simulados || [];
-            favoritosUsuario = data.favoritos || [];
-            tentativasUsuario = data.tentativas || [];
-            anotacoesUsuario = data.anotacoes || [];
-            agendaUsuario = data.agenda || [];
-            leitorConcluidoUsuario = data.leitorConcluido || false;
-        } catch(e) {}
-    }
+            const res = await fetch(url, { cache: 'no-store' });
+            if (!res.ok) throw new Error('Não foi possível carregar os dados da conta.');
+            const data = await res.json();
+            if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+            respAplicarDadosUsuario(data, campos);
+            respWriteUserDataCache(data, campos);
+            if (completo) respSyncCompletoCarregado = true;
+            return true;
+        } catch (e) {
+            return false;
+        } finally {
+            if (completo) respSyncCompletoPromise = null;
+        }
+    })();
+    if (completo) respSyncCompletoPromise = tarefa;
+    return tarefa;
+}
+async function respGarantirColecoesCarregadas() {
+    if (currentUser === 'visitante' || respSyncCompletoCarregado) return true;
+    return carregarDadosUsuarioRemoto({ completo: true });
+}
+
+function respRenderizarDadosUsuario() {
     atualizarNumerosEstatisticas();
-    if(document.getElementById('sidebar-avatar') && currentUser) document.getElementById('sidebar-avatar').innerText = currentUser.charAt(0).toUpperCase();
-    const topbarUsername = document.getElementById('topbar-username');
-    const topbarAvatar = document.getElementById('topbar-avatar');
-    if(topbarUsername && currentUser !== 'visitante') topbarUsername.innerText = currentUser;
-    if(topbarAvatar && currentUser) topbarAvatar.innerText = currentUser.charAt(0).toUpperCase();
-    if (currentUser === 'davi' && document.getElementById('admin-panel')) { 
-        document.getElementById('admin-panel').classList.remove('hidden'); 
-        carregarConfigGlobal();
-        carregarPainelAdmin(); 
-        carregarLogsServidor(); 
-        setInterval(carregarLogsServidor, 3000); 
+    atualizarIdentidadeNaTela();
+    if (typeof window.respAtualizarDashboardProgresso === 'function') window.respAtualizarDashboardProgresso();
+    renderizarAgendaDashboard();
+    renderizarSugestaoRevisaoDashboard();
+    renderizarAssuntoFracoDashboard();
+    renderizarResumoDesempenho();
+    renderizarGraficoDesempenho();
+    renderizarRankDesempenho();
+    renderizarHistoricoFiltros();
+    if (document.getElementById('colecoes-browse')) renderizarColecoes();
+    const status = document.getElementById('f-status');
+    if (status && status.value && status.value !== 'todas') {
+        // Filtros de status dependem do progresso que acabou de chegar.
+        respAgendarContagemFiltros(0);
     }
-    if(document.getElementById('f-mat')) { carregarFiltros().then(async () => { await carregarOpcoesMetadados(); bindQuestionFilterInterface(); const p=new URLSearchParams(location.search); const mat=p.get('materia'); if(mat){const el=document.getElementById('f-mat');Array.from(el.options).forEach(o=>{o.selected=o.value===mat;});el.dispatchEvent(new Event('change'));} await aplicarFiltros(1); const pending=p.get('acao')||localStorage.getItem('respPendingCollection'); if(pending==='lista')setTimeout(abrirModalLista,150); if(pending==='simulado')setTimeout(abrirModalSimulado,150); }); }
-    if(document.getElementById('lista-cadernos')) { renderizarListaCadernos(); }
-    if(document.getElementById('listas-table-body')) { renderizarGerenciadorListas(); document.getElementById('busca-listas')?.addEventListener('input',renderizarGerenciadorListas); document.getElementById('tipo-listas')?.addEventListener('change',renderizarGerenciadorListas); document.getElementById('ordenar-listas')?.addEventListener('click',e=>{const b=e.currentTarget;b.dataset.order=b.dataset.order==='desc'?'asc':'desc';b.textContent=b.dataset.order==='desc'?'Criação ↓':'Criação ↑';renderizarGerenciadorListas();}); }
-    renderizarResumoDesempenho(); renderizarEstudosEmAndamento(); renderizarCatalogoMaterias(); renderizarListaFavoritos(); renderizarAgendaDashboard();
-    const reader=document.getElementById('ldi-anotacao'); if(reader){const note=anotacoesUsuario.find(n=>n.chave==='leitor-geral');if(note)reader.value=note.texto||'';fonteLeitorUsuario=parseInt(localStorage.getItem('respReaderFont')||'16',10);ajustarFonteLeitor(0);const status=document.getElementById('ldi-status'),btn=document.getElementById('btn-concluir-leitura');if(status)status.textContent=leitorConcluidoUsuario?'Leitura marcada como concluída':'Leitura não concluída';if(btn)btn.textContent=leitorConcluidoUsuario?'✓ Concluído':'○ Concluir';}
+}
+
+function respAtualizarAvatarElemento(elemento, url, inicial, alt) {
+    if (!elemento) return;
+    const urlAtual = elemento.getAttribute('data-avatar-src') || '';
+    if (!url) {
+        elemento.classList.remove('has-image');
+        if (urlAtual || elemento.querySelector('img')) {
+            elemento.removeAttribute('data-avatar-src');
+            elemento.textContent = inicial;
+        } else if (elemento.textContent !== inicial) {
+            elemento.textContent = inicial;
+        }
+        return;
+    }
+    elemento.classList.add('has-image');
+    if (urlAtual === url && elemento.querySelector('img')) return;
+    elemento.setAttribute('data-avatar-src', url);
+    elemento.textContent = '';
+    const imagem = document.createElement('img');
+    imagem.src = url;
+    imagem.alt = alt || '';
+    imagem.decoding = 'async';
+    imagem.draggable = false;
+    elemento.appendChild(imagem);
+}
+
+function atualizarIdentidadeNaTela() {
+    const inicial = (currentUser || 'U').charAt(0).toUpperCase();
+    const nome = currentUser === 'visitante' ? 'Estudante' : currentUser;
+    const avatarUrl = respNormalizarAvatar(avatarUsuario);
+    const sidebarAvatar = document.getElementById('sidebar-avatar');
+    respAtualizarAvatarElemento(sidebarAvatar, avatarUrl, inicial, '');
+    const sidebarUsername = document.getElementById('sidebar-username');
+    if (sidebarUsername) sidebarUsername.textContent = nome;
+    const nomeUser = document.getElementById('nome-user');
+    if (nomeUser) nomeUser.textContent = nome;
+    const bigAvatar = document.getElementById('big-avatar');
+    respAtualizarAvatarElemento(bigAvatar, avatarUrl, inicial, 'Foto de perfil de ' + nome);
+    const removerAvatar = document.getElementById('avatar-remove-btn');
+    if (removerAvatar) removerAvatar.classList.toggle('hidden', !avatarUrl);
+    const adminLink = document.getElementById('sidebar-admin-link');
+    if (adminLink) adminLink.classList.toggle('hidden', currentUser !== 'davi');
+    const adminLinkDash = document.getElementById('admin-link');
+    if (adminLinkDash) adminLinkDash.classList.toggle('hidden', currentUser !== 'davi');
+}
+
+// ==== Foto de perfil: otimização no navegador + sync leve ====
+
+const RESP_AVATAR_TAMANHO = 256;
+const RESP_AVATAR_MAX_ARQUIVO = 15 * 1024 * 1024;
+const RESP_AVATAR_LIMITE_BYTES = 90 * 1024;
+let respAvatarProcessando = false;
+
+function respAvatarDefinirStatus(mensagem, estado) {
+    const alvo = document.getElementById('avatar-status');
+    if (!alvo) return;
+    alvo.textContent = mensagem || '';
+    alvo.classList.toggle('is-error', estado === 'error');
+    alvo.classList.toggle('is-success', estado === 'success');
+    alvo.classList.toggle('is-loading', estado === 'loading');
+}
+
+function respAvatarDefinirCarregando(carregando) {
+    ['avatar-upload-btn', 'avatar-remove-btn', 'avatar-trigger'].forEach(function (id) {
+        const botao = document.getElementById(id);
+        if (botao) botao.disabled = Boolean(carregando);
+    });
+    const wrap = document.getElementById('avatar-drop');
+    if (wrap) wrap.classList.toggle('is-loading', Boolean(carregando));
+}
+
+async function respCarregarFonteAvatar(arquivo) {
+    if (typeof createImageBitmap === 'function') {
+        try {
+            return await createImageBitmap(arquivo, { imageOrientation: 'from-image' });
+        } catch (e) {
+            try {
+                return await createImageBitmap(arquivo);
+            } catch (e2) {}
+        }
+    }
+    return await new Promise(function (resolve, reject) {
+        const url = URL.createObjectURL(arquivo);
+        const imagem = new Image();
+        imagem.onload = function () { URL.revokeObjectURL(url); resolve(imagem); };
+        imagem.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Formato de imagem não suportado pelo navegador.')); };
+        imagem.src = url;
+    });
+}
+
+function respAvatarCanvasParaBlob(canvas, tipo, qualidade) {
+    return new Promise(function (resolve) {
+        try {
+            canvas.toBlob(function (blob) { resolve(blob || null); }, tipo, qualidade);
+        } catch (e) {
+            resolve(null);
+        }
+    });
+}
+
+function respAvatarBlobParaDataUrl(blob) {
+    return new Promise(function (resolve, reject) {
+        const leitor = new FileReader();
+        leitor.onload = function () { resolve(String(leitor.result || '')); };
+        leitor.onerror = function () { reject(new Error('Não foi possível preparar a imagem.')); };
+        leitor.readAsDataURL(blob);
+    });
+}
+
+async function respOtimizarAvatar(arquivo) {
+    const fonte = await respCarregarFonteAvatar(arquivo);
+    const largura = Number(fonte.width || fonte.naturalWidth || 0);
+    const altura = Number(fonte.height || fonte.naturalHeight || 0);
+    if (!largura || !altura) {
+        if (typeof fonte.close === 'function') fonte.close();
+        throw new Error('Não foi possível ler a imagem.');
+    }
+    const lado = Math.min(largura, altura);
+    const origemX = Math.floor((largura - lado) / 2);
+    const origemY = Math.floor((altura - lado) / 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = RESP_AVATAR_TAMANHO;
+    canvas.height = RESP_AVATAR_TAMANHO;
+    const contexto = canvas.getContext('2d');
+    if (!contexto) {
+        if (typeof fonte.close === 'function') fonte.close();
+        throw new Error('Seu navegador não suporta processamento de imagem.');
+    }
+    contexto.imageSmoothingEnabled = true;
+    contexto.imageSmoothingQuality = 'high';
+    contexto.fillStyle = '#ffffff';
+    contexto.fillRect(0, 0, RESP_AVATAR_TAMANHO, RESP_AVATAR_TAMANHO);
+    contexto.drawImage(fonte, origemX, origemY, lado, lado, 0, 0, RESP_AVATAR_TAMANHO, RESP_AVATAR_TAMANHO);
+    if (typeof fonte.close === 'function') fonte.close();
+
+    let blob = await respAvatarCanvasParaBlob(canvas, 'image/webp', 0.82);
+    if (!blob || blob.type !== 'image/webp') {
+        blob = await respAvatarCanvasParaBlob(canvas, 'image/jpeg', 0.82);
+    }
+    if (!blob) throw new Error('Não foi possível otimizar a imagem.');
+    const qualidades = [0.72, 0.62, 0.5];
+    for (let i = 0; i < qualidades.length && blob.size > RESP_AVATAR_LIMITE_BYTES; i += 1) {
+        const tipo = blob.type === 'image/jpeg' ? 'image/jpeg' : 'image/webp';
+        const menor = await respAvatarCanvasParaBlob(canvas, tipo, qualidades[i]);
+        if (!menor) break;
+        blob = menor;
+    }
+    const dataUrl = await respAvatarBlobParaDataUrl(blob);
+    if (!RESP_AVATAR_DATAURL_RE.test(dataUrl) || dataUrl.length > RESP_AVATAR_MAX_CHARS) {
+        throw new Error('A imagem ficou acima do limite permitido.');
+    }
+    return dataUrl;
+}
+
+async function respProcessarAvatarArquivo(arquivo) {
+    if (respAvatarProcessando) return;
+    if (!arquivo || !/^image\/(?:jpeg|jpg|png|webp|gif|avif)$/i.test(String(arquivo.type || ''))) {
+        respAvatarDefinirStatus('Escolha uma imagem JPG, PNG ou WebP.', 'error');
+        return;
+    }
+    if (arquivo.size > RESP_AVATAR_MAX_ARQUIVO) {
+        respAvatarDefinirStatus('A imagem deve ter no máximo 15 MB.', 'error');
+        return;
+    }
+    respAvatarProcessando = true;
+    respAvatarDefinirCarregando(true);
+    respAvatarDefinirStatus('Otimizando foto…', 'loading');
+    try {
+        const dataUrl = await respOtimizarAvatar(arquivo);
+        avatarUsuario = dataUrl;
+        atualizarIdentidadeNaTela();
+        respAvatarDefinirStatus('Sincronizando foto…', 'loading');
+        const ok = await syncDB('avatar', avatarUsuario);
+        if (ok) respAvatarDefinirStatus('Foto de perfil atualizada.', 'success');
+        else respAvatarDefinirStatus('Foto salva neste dispositivo, mas não sincronizada. Tente novamente.', 'error');
+    } catch (erro) {
+        respAvatarDefinirStatus(erro && erro.message ? erro.message : 'Não foi possível processar a imagem.', 'error');
+    } finally {
+        respAvatarProcessando = false;
+        respAvatarDefinirCarregando(false);
+        const input = document.getElementById('avatar-file');
+        if (input) input.value = '';
+    }
+}
+
+async function respRemoverAvatar() {
+    if (respAvatarProcessando || !avatarUsuario) return;
+    respAvatarProcessando = true;
+    respAvatarDefinirCarregando(true);
+    avatarUsuario = '';
+    atualizarIdentidadeNaTela();
+    respAvatarDefinirStatus('Removendo foto…', 'loading');
+    try {
+        const ok = await syncDB('avatar', '');
+        respAvatarDefinirStatus(
+            ok ? 'Foto removida.' : 'Foto removida neste dispositivo, mas não sincronizada.',
+            ok ? 'success' : 'error'
+        );
+    } finally {
+        respAvatarProcessando = false;
+        respAvatarDefinirCarregando(false);
+        atualizarIdentidadeNaTela();
+    }
+}
+
+function inicializarPerfilAvatar() {
+    const input = document.getElementById('avatar-file');
+    if (!input) return;
+    const abrirSeletor = function () {
+        if (!respAvatarProcessando) input.click();
+    };
+    ['avatar-upload-btn', 'avatar-trigger'].forEach(function (id) {
+        const botao = document.getElementById(id);
+        if (botao) botao.addEventListener('click', abrirSeletor);
+    });
+    input.addEventListener('change', function () {
+        const arquivo = input.files && input.files[0];
+        if (arquivo) respProcessarAvatarArquivo(arquivo);
+    });
+    const remover = document.getElementById('avatar-remove-btn');
+    if (remover) remover.addEventListener('click', respRemoverAvatar);
+    const wrap = document.getElementById('avatar-drop');
+    if (wrap) {
+        let arrastando = 0;
+        const temArquivos = function (evento) {
+            return Boolean(evento.dataTransfer && Array.from(evento.dataTransfer.types || []).indexOf('Files') !== -1);
+        };
+        wrap.addEventListener('dragenter', function (evento) {
+            if (!temArquivos(evento)) return;
+            evento.preventDefault();
+            arrastando += 1;
+            wrap.classList.add('is-dragover');
+        });
+        wrap.addEventListener('dragover', function (evento) {
+            if (!temArquivos(evento)) return;
+            evento.preventDefault();
+        });
+        wrap.addEventListener('dragleave', function (evento) {
+            if (!temArquivos(evento)) return;
+            arrastando = Math.max(0, arrastando - 1);
+            if (!arrastando) wrap.classList.remove('is-dragover');
+        });
+        wrap.addEventListener('drop', function (evento) {
+            if (!temArquivos(evento)) return;
+            evento.preventDefault();
+            arrastando = 0;
+            wrap.classList.remove('is-dragover');
+            const arquivo = evento.dataTransfer.files && evento.dataTransfer.files[0];
+            if (arquivo) respProcessarAvatarArquivo(arquivo);
+        });
+    }
+    atualizarIdentidadeNaTela();
+}
+
+function configurarTemaAntiSpoiler() {
+    const toggle = document.getElementById('toggle-temas');
+    if (!toggle) return;
+    const salvo = localStorage.getItem('hideTemas') === 'true';
+    toggle.checked = salvo;
+    document.body.classList.toggle('hide-temas', salvo);
+    toggle.addEventListener('change', () => {
+        document.body.classList.toggle('hide-temas', toggle.checked);
+        localStorage.setItem('hideTemas', toggle.checked ? 'true' : 'false');
+    });
+}
+
+async function inicializarAdmin() {
+    if (!document.body.classList.contains('page-admin')) return;
+    if (currentUser !== 'davi') {
+        document.getElementById('admin-restrito')?.classList.remove('hidden');
+        document.getElementById('admin-panel')?.classList.add('hidden');
+        return;
+    }
+    document.getElementById('admin-panel')?.classList.remove('hidden');
+    await carregarConfigGlobal();
+    carregarPainelAdmin();
+    carregarLogsServidor();
+    setInterval(carregarLogsServidor, 3000);
+}
+
+async function inicializarQuestoes() {
+    if (!document.getElementById('f-mat')) return;
+    // Ao entrar na página de questões, reseta qualquer estado de quiz anterior
+    // para nunca continuar automaticamente um quiz já iniciado.
+    resetarModoQuestoesParaFiltros();
+    const p = new URLSearchParams(location.search);
+
+    // A contagem inicial não depende do sync nem da árvore de filtros.
+    if (!p.get('materia') && !p.get('status')) atualizarContagemFiltros();
+    await Promise.all([carregarFiltros(), carregarOpcoesMetadados()]);
+    bindQuestionFilterInterface();
+    let filtrosUrlAplicados = false;
+    const mat = p.get('materia');
+    if (mat) {
+        const el = document.getElementById('f-mat');
+        if (el) Array.from(el.options).forEach(o => { o.selected = o.value === mat; });
+        respAtualizarInterfaceFiltros();
+        filtrosUrlAplicados = true;
+    }
+    const status = p.get('status');
+    if (status) {
+        const el = document.getElementById('f-status');
+        if (el) el.value = status;
+        respAtualizarInterfaceFiltros();
+        filtrosUrlAplicados = true;
+    }
+    if (filtrosUrlAplicados) respAgendarContagemFiltros(0);
+    const pending = p.get('acao') || localStorage.getItem('respPendingCollection');
+    if (pending === 'caderno') setTimeout(abrirModalCaderno, 150);
+    localStorage.removeItem('respPendingCollection');
+}
+
+window.addEventListener('pageshow', evento => {
+    if (!evento.persisted || !document.getElementById('f-mat')) return;
+    resetarModoQuestoesParaFiltros();
+    respAgendarContagemFiltros(0);
 });
+
+document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('input', (event) => {
+        const alvo = event.target;
+        if (!alvo || !alvo.matches || !alvo.matches('input, select, textarea')) return;
+        limparErroCampo(alvo);
+        const escopo = alvo.closest('form, section, .modal-card');
+        if (escopo) escopo.querySelectorAll('.form-error').forEach(e => { e.textContent = ''; });
+    });
+
+    // 1) Mostra na hora o que já está no cache local (sem esperar rede).
+    const cache = respReadUserDataCache();
+    if (cache) respAplicarDadosUsuario(cache);
+    respRenderizarDadosUsuario();
+    atualizarIdentidadeNaTela();
+    configurarTemaAntiSpoiler();
+    inicializarPerfilAvatar();
+    inicializarRankDesempenho();
+    if (document.getElementById('colecoes-browse')) inicializarColecoes();
+    if (document.body.classList.contains('page-admin')) inicializarAdmin();
+    inicializarQuestoes();
+
+    // 2) Atualiza em segundo plano com o sync compacto (coleções completas só em /colecoes).
+    const precisaColecoes = Boolean(document.getElementById('colecoes-browse'));
+    carregarDadosUsuarioRemoto({ completo: precisaColecoes }).then(atualizado => {
+        if (atualizado) respRenderizarDadosUsuario();
+    });
+
+    const logout = document.getElementById('logout-btn');
+    if (logout) logout.addEventListener('click', () => {
+        localStorage.removeItem('currentUser');
+        respLimparCacheUsuario();
+        window.location.replace('/');
+    });
+});
+
 
 
 function textoSeguro(v){return String(v==null?'':v).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
 function valorSelecionado(id){const el=document.getElementById(id);return el?String(el.value||'').trim():'';}
+
+const MINUSCULA = /[a-zà-úáâãêẽëìíîïòóôõöùúûüç]/;
+function limparQuebrasTexto(texto) {
+    if (!texto) return texto;
+    const chars = String(texto).split('');
+    const resultado = [];
+    for (let i = 0; i < chars.length; i++) {
+        const c = chars[i];
+        if (c === '\n' || c === '\r') {
+            const antes = i > 0 ? chars[i - 1] : '';
+            const depois = i < chars.length - 1 ? chars[i + 1] : '';
+            const antesMin = MINUSCULA.test(antes);
+            const depoisMin = MINUSCULA.test(depois);
+            const pontoPerto = antes === '.' || depois === '.';
+            if (antesMin && depoisMin && !pontoPerto) {
+                resultado.push(' ');
+            } else {
+                resultado.push(' ');
+            }
+        } else {
+            resultado.push(c);
+        }
+    }
+    return resultado.join('').replace(/[ \t]{2,}/g, ' ').replace(/ \n/g, '\n').trim();
+}
 function valoresSelecionados(id){const el=document.getElementById(id);return el?Array.from(el.selectedOptions).map(o=>o.value).filter(Boolean):[];}
 function mostrarToast(msg, opcoes = {}) {
     let host = document.getElementById('resp-notification-stack');
@@ -676,7 +1611,7 @@ function mostrarToast(msg, opcoes = {}) {
     card.innerHTML = `
         <span class="resp-notification-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg></span>
         <span class="resp-notification-copy"><strong class="resp-notification-title"></strong><span class="resp-notification-message"></span></span>
-        <button type="button" class="resp-notification-close" aria-label="Fechar notificação">×</button>`;
+        <button type="button" class="resp-notification-close" aria-label="Fechar notificação"><img class="icon icon-sm" src="/static/icons/icon-close.svg" alt=""></button>`;
     card.querySelector('.resp-notification-title').textContent = String(opcoes.titulo || 'RESPdi');
     card.querySelector('.resp-notification-message').textContent = String(msg == null ? '' : msg);
     let removendo = false;
@@ -692,123 +1627,192 @@ function mostrarToast(msg, opcoes = {}) {
     host.appendChild(card);
     while (host.children.length > 4) host.firstElementChild.remove();
 }
-function executarAcaoModulo(acao){const routes={questoes:'/questoes',cadernos:'/cadernos',listas:'/listas',desempenho:'/desempenho',favoritos:'/favoritos',cursos:'/cursos',ldi:'/ldi'};if(routes[acao]){window.location.href=routes[acao];return;}mostrarNotificacoes();}
-function mostrarNotificacoes(){mostrarToast('Você não tem notificações novas.');}
-function coletarMetadadosSelecionados(){return{instituicao:valoresSelecionados('f-inst'),ano:valoresSelecionados('f-ano'),regiao:valoresSelecionados('f-regiao'),finalidade:valoresSelecionados('f-finalidade'),professor:valoresSelecionados('f-professor')};}
-function coletarFiltrosAvancados(){return{tipos:Array.from(document.querySelectorAll('input[name="f-tipo"]:checked')).map(e=>e.value),solucaoTexto:valorSelecionado('f-solucao-texto'),video:valorSelecionado('f-video'),vigencia:valorSelecionado('f-vigencia')};}
-function atualizarResumoFiltros(){
- const box=document.getElementById('question-filter-summary-chips');if(!box)return;const chips=[];
- [['Status','f-status',false],['Matéria','f-mat',true],['Assunto','f-ass',true],['Subassunto','f-sub',true],['Instituição','f-inst',true],['Ano','f-ano',true],['Região','f-regiao',true],['Finalidade','f-finalidade',true],['Professor','f-professor',true]].forEach(s=>{const el=document.getElementById(s[1]);if(!el)return;const opts=s[2]?Array.from(el.selectedOptions):(el.value&&el.value!=='todas'?[el.options[el.selectedIndex]]:[]);opts.forEach(o=>{if(o&&o.value)chips.push({id:s[1],value:o.value,text:o.textContent.trim()});});});
- const word=valorSelecionado('f-busca');if(word)chips.push({id:'f-busca',value:word,text:'“'+word+'”'});
- document.querySelectorAll('input[name="f-tipo"]:checked').forEach(e=>chips.push({id:'f-tipo',value:e.value,text:e.parentElement.textContent.trim()}));
- [['f-solucao-texto','Solução'],['f-video','Vídeo'],['f-vigencia','Vigência']].forEach(s=>{const el=document.getElementById(s[0]);if(el&&el.value)chips.push({id:s[0],value:el.value,text:el.options[el.selectedIndex].textContent.trim()});});
- box.innerHTML=chips.length?chips.map(c=>'<button type="button" class="question-filter-chip" data-chip-id="'+textoSeguro(c.id)+'" data-chip-value="'+textoSeguro(c.value)+'"><span>'+textoSeguro(c.text)+'</span><b>×</b></button>').join(''):'<span class="question-summary-empty">Sem filtros adicionais. O banco inteiro está selecionado.</span>';
+function executarAcaoModulo(acao) {
+    const routes = { questoes: '/questoes', cadernos: '/colecoes', listas: '/colecoes', desempenho: '/desempenho', favoritos: '/colecoes', cursos: '/questoes', ldi: '/materiais' };
+    if (routes[acao]) { window.location.href = routes[acao]; return; }
+    mostrarNotificacoes();
 }
-function removerFiltroQuestao(id,value){
- const el=document.getElementById(id);
- if(id==='f-tipo')document.querySelectorAll('input[name="f-tipo"]').forEach(x=>{if(x.value===value)x.checked=false;});
- else if(el&&el.multiple)Array.from(el.options).forEach(x=>{if(x.value===value)x.selected=false;});
- else if(el)el.value=id==='f-status'?'todas':'';
- if(id==='f-mat'){document.getElementById('f-ass').innerHTML='';document.getElementById('f-ass').disabled=true;document.getElementById('f-sub').innerHTML='';document.getElementById('f-sub').disabled=true;el?.dispatchEvent(new Event('change'));}
- if(id==='f-ass'){document.getElementById('f-sub').innerHTML='';document.getElementById('f-sub').disabled=true;el?.dispatchEvent(new Event('change'));}
- atualizarResumoFiltros();if(document.getElementById('f-mat'))aplicarFiltros(1);
+function mostrarNotificacoes() { mostrarToast('Você não tem notificações novas.'); }
+function coletarMetadadosSelecionados() {
+    return { instituicao: valoresSelecionados('f-inst'), ano: valoresSelecionados('f-ano'), regiao: valoresSelecionados('f-regiao'), finalidade: valoresSelecionados('f-finalidade'), professor: valoresSelecionados('f-professor') };
 }
-function redefinirFiltrosQuestao(){
- ['f-inst','f-ano','f-regiao','f-finalidade','f-professor','f-ass','f-sub'].forEach(id=>{const el=document.getElementById(id);if(el)Array.from(el.options).forEach(o=>o.selected=false);});
- ['f-solucao-texto','f-video','f-vigencia'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
- document.querySelectorAll('input[name="f-tipo"]').forEach(el=>el.checked=false);
- if(document.getElementById('f-status'))document.getElementById('f-status').value='todas';
- if(document.getElementById('f-busca'))document.getElementById('f-busca').value='';
- const mat=document.getElementById('f-mat');if(mat)Array.from(mat.options).forEach(o=>o.selected=false);
- atualizarResumoFiltros();if(mat)aplicarFiltros(1);
+function coletarFiltrosAvancados() {
+    return { tipos: Array.from(document.querySelectorAll('input[name="f-tipo"]:checked')).map(e => e.value), solucaoTexto: valorSelecionado('f-solucao-texto'), video: valorSelecionado('f-video'), vigencia: valorSelecionado('f-vigencia') };
 }
-function bindQuestionFilterInterface(){
- document.querySelectorAll('[data-filter-tab]').forEach(btn=>btn.addEventListener('click',()=>{const target=btn.dataset.filterTab;document.querySelectorAll('[data-filter-tab]').forEach(b=>{const on=b===btn;b.classList.toggle('is-active',on);b.setAttribute('aria-selected',on?'true':'false');});document.querySelectorAll('[data-filter-group]').forEach(g=>{g.hidden=g.dataset.filterGroup!==target;g.classList.toggle('is-active',g.dataset.filterGroup===target);});}));
- document.querySelectorAll('.question-filter-group select,#f-busca,input[name="f-tipo"]').forEach(el=>{el.addEventListener('change',atualizarResumoFiltros);el.addEventListener('input',atualizarResumoFiltros);});
- const chips=document.getElementById('question-filter-summary-chips');if(chips)chips.addEventListener('click',e=>{const b=e.target.closest('[data-chip-id]');if(b)removerFiltroQuestao(b.dataset.chipId,b.dataset.chipValue);});
- atualizarResumoFiltros();
-}
-async function carregarOpcoesMetadados(){
- const ids={instituicao:'f-inst',ano:'f-ano',regiao:'f-regiao',finalidade:'f-finalidade',professor:'f-professor'};
- try{
-  const response=await fetch('/api/questao-filtros');const data=await response.json();
-  Object.keys(ids).forEach(k=>{const el=document.getElementById(ids[k]);if(!el)return;el.innerHTML='';const opts=data.opcoes&&data.opcoes[k]?data.opcoes[k]:[];
-   if(!opts.length){const o=document.createElement('option');o.value='';o.textContent='Sem metadados disponíveis nesta base';o.disabled=true;el.appendChild(o);el.disabled=true;const help=document.querySelector('[data-metadata-help="'+k+'"]');if(help)help.textContent='A base atual não fornece os dados necessários para este filtro.';}
-   else{opts.forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;el.appendChild(o);});el.disabled=false;}
-  });
-  const av=data.disponibilidade||{};const video=document.getElementById('f-video');if(video&&!av.video){video.disabled=true;const h=document.getElementById('advanced-filter-help');if(h)h.textContent='Não há metadados de vídeo disponíveis; o controle fica desativado até existir essa informação.';}
-  const vig=document.getElementById('f-vigencia');if(vig&&!av.vigencia)Array.from(vig.options).forEach(o=>{if(o.value==='desatualizadas')o.disabled=true;});
- }catch(e){Object.values(ids).forEach(id=>{const el=document.getElementById(id);if(el){el.disabled=true;el.innerHTML='<option>Metadados indisponíveis</option>';}});}
-}
+
 function montarPayloadFiltroCompleto(limite){
- const feitas=Object.keys(progressoUsuario||{}),erradas=feitas.filter(id=>progressoUsuario[id]&&progressoUsuario[id].acertou===false),st=document.getElementById('f-status');
- return{pagina:1,limite:limite||1000,materia:getSelectedValues('f-mat'),assunto:getSelectedValues('f-ass'),subassunto:getSelectedValues('f-sub'),palavraChave:valorSelecionado('f-busca'),statusProgresso:st&&st.value?st.value:'todas',feitas_ids:feitas,erradas_ids:erradas,metadados:coletarMetadadosSelecionados(),filtrosAvancados:coletarFiltrosAvancados()};
+ const st=document.getElementById('f-status');
+ const status=st&&st.value?st.value:'todas';
+ const feitas=Object.keys(progressoUsuario||{});
+ const precisaErradas=status==='erradas';
+ const precisaFeitas=status==='feitas'||status==='erradas'||status==='ineditas';
+ const erradas=precisaErradas?feitas.filter(id=>progressoUsuario[id]&&progressoUsuario[id].acertou===false):[];
+ return{pagina:1,limite:limite||1000,materia:getSelectedValues('f-mat'),assunto:getSelectedValues('f-ass'),subassunto:getSelectedValues('f-sub'),palavraChave:valorSelecionado('f-busca'),statusProgresso:status,feitas_ids:precisaFeitas?feitas:[],erradas_ids:erradas,metadados:coletarMetadadosSelecionados(),filtrosAvancados:coletarFiltrosAvancados()};
 }
-async function carregarQuestoesComFiltros(limit){const r=await fetch('/api/questoes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(montarPayloadFiltroCompleto(limit))});const d=await r.json();if(!r.ok||d.erro_interno)throw new Error(d.erro_interno||'Não foi possível carregar questões.');return d;}
-function abrirModalLista(){const el=document.getElementById('modal-lista');if(el){el.classList.remove('hidden');const inlineNaPaginaQuestoes=document.body.classList.contains('page-questions');if(!inlineNaPaginaQuestoes)document.body.classList.add('overflow-hidden');const input=document.getElementById('nome-lista');input?.focus();if(inlineNaPaginaQuestoes)el.scrollIntoView({behavior:'smooth',block:'nearest'});}}
-function fecharModalLista(){document.getElementById('modal-lista')?.classList.add('hidden');document.body.classList.remove('overflow-hidden');}
-async function salvarListaAtual(){
- const input=document.getElementById('nome-lista'),nome=input?input.value.trim():'';if(!nome){mostrarToast('Informe um nome para a lista.');input?.focus();return;}
- const btn=document.getElementById('btn-criar-lista');if(btn){btn.disabled=true;btn.textContent='Criando…';}
- try{const data=await carregarQuestoesComFiltros(1000);if(!data.questoes?.length){mostrarToast('Nenhuma questão corresponde aos filtros atuais.');return;}
- const folder=localStorage.getItem('respPastaDestino')||null;listasUsuario.push({id:Date.now().toString(),tipo:'lista',nome,data:new Date().toLocaleDateString('pt-BR'),criadaEm:Date.now(),questoes:data.questoes,filtro:montarPayloadFiltroCompleto(1000),pasta_id:folder});
- await syncDB('listas',listasUsuario);localStorage.removeItem('respPendingCollection');localStorage.removeItem('respPastaDestino');fecharModalLista();mostrarToast('Lista criada com '+data.questoes.length+' questões.');if(location.pathname==='/listas')renderizarGerenciadorListas();
- }catch(e){mostrarToast(e.message||'Erro ao criar a lista.');}finally{if(btn){btn.disabled=false;btn.textContent='Salvar lista';}}
+function respIdsDaRespostaQuestoes(data) {
+ const lista = Array.isArray(data && data.ids) ? data.ids : (Array.isArray(data && data.questoes) ? data.questoes : []);
+ return lista.map(respIdQuestao).filter(Boolean);
 }
-function abrirModalSimulado(){const el=document.getElementById('modal-simulado');if(el){el.classList.remove('hidden');document.body.classList.add('overflow-hidden');document.getElementById('nome-simulado')?.focus();}}
-function fecharModalSimulado(){document.getElementById('modal-simulado')?.classList.add('hidden');document.body.classList.remove('overflow-hidden');}
-async function salvarSimuladoAtual(){
- const n=document.getElementById('nome-simulado'),nome=n?n.value.trim():'',h=parseInt(valorSelecionado('tempo-simulado-h')||'0',10),m=parseInt(valorSelecionado('tempo-simulado-m')||'0',10),q=parseInt(valorSelecionado('qtd-simulado')||'0',10),duration=h*60+m;
- if(!nome){mostrarToast('Informe um nome para o simulado.');n?.focus();return;}if(duration<=0||m<0||m>59||h<0||q<1||q>1000){mostrarToast('Revise o tempo e a quantidade de questões.');return;}
- const btn=document.getElementById('btn-criar-simulado');if(btn){btn.disabled=true;btn.textContent='Criando…';}
- try{const data=await carregarQuestoesComFiltros(Math.min(q,1000));if(!data.questoes?.length){mostrarToast('Nenhuma questão corresponde aos filtros atuais.');return;}
- const folder=localStorage.getItem('respPastaDestino')||null;simuladosUsuario.push({id:Date.now().toString(),tipo:'simulado',nome,data:new Date().toLocaleDateString('pt-BR'),criadaEm:Date.now(),duracaoMinutos:duration,questoes:data.questoes.slice(0,q),filtro:montarPayloadFiltroCompleto(Math.min(q,1000)),pasta_id:folder});
- await syncDB('simulados',simuladosUsuario);localStorage.removeItem('respPendingCollection');localStorage.removeItem('respPastaDestino');fecharModalSimulado();mostrarToast('Simulado criado com '+Math.min(q,data.questoes.length)+' questões.');if(location.pathname==='/listas')renderizarGerenciadorListas();
- }catch(e){mostrarToast(e.message||'Erro ao criar o simulado.');}finally{if(btn){btn.disabled=false;btn.textContent='Criar simulado';}}
+async function carregarQuestoesComFiltros(limit, opcoes = {}) {
+ const payload = montarPayloadFiltroCompleto(limit);
+ if (opcoes.somenteIds) payload.somente_ids = true;
+ const r = await fetch('/api/questoes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+ const d = await r.json();
+ if(!r.ok||d.erro_interno) throw new Error(d.erro_interno||'Não foi possível carregar questões.');
+ return d;
 }
-function abrirCriacaoPorFiltro(tipo){localStorage.setItem('respPendingCollection',tipo);localStorage.setItem('respPastaDestino',new URLSearchParams(location.search).get('pasta')||'');window.location.href='/questoes?acao='+encodeURIComponent(tipo);}
-function abrirModalPasta(){const el=document.getElementById('modal-pasta');if(el){el.classList.remove('hidden');document.body.classList.add('overflow-hidden');document.getElementById('nome-pasta')?.focus();}}
-function fecharModalPasta(){document.getElementById('modal-pasta')?.classList.add('hidden');document.body.classList.remove('overflow-hidden');}
-async function salvarPasta(){const input=document.getElementById('nome-pasta'),nome=input?input.value.trim():'';if(!nome){mostrarToast('Informe um nome para a pasta.');return;}listasUsuario.push({id:Date.now().toString(),tipo:'pasta',nome,data:new Date().toLocaleDateString('pt-BR'),criadaEm:Date.now(),pasta_id:new URLSearchParams(location.search).get('pasta')||null,questoes:[]});await syncDB('listas',listasUsuario);fecharModalPasta();input.value='';renderizarGerenciadorListas();mostrarToast('Pasta criada.');}
-function itemPorId(id){return listasUsuario.find(i=>String(i.id)===String(id))||simuladosUsuario.find(i=>String(i.id)===String(id));}
-function abrirPasta(id){location.href='/listas?pasta='+encodeURIComponent(id);}
-function mostrarColecaoSalva(item){if(!item)return;['listas-table-container','listas-mobile-cards','listas-empty','listas-summary'].forEach(id=>document.getElementById(id)?.classList.add('hidden'));const a=document.getElementById('colecao-ativa');if(!a)return;a.classList.remove('hidden');document.getElementById('colecao-titulo').textContent=item.nome;document.getElementById('colecao-tipo').textContent=item.tipo==='simulado'?'Simulado':'Lista de questões';document.getElementById('colecao-detalhes').textContent=(item.questoes||[]).length+' questões · '+(item.data||'');const t=document.getElementById('simulado-timer-container');if(item.tipo==='simulado'&&item.duracaoMinutos){t.classList.remove('hidden');iniciarCronometroSimulado(item);}else{t.classList.add('hidden');pararCronometroSimulado();}renderizarQuestoesUI(item.questoes||[],true);}
-function fecharColecaoSalva(){pararCronometroSimulado();document.getElementById('colecao-ativa')?.classList.add('hidden');['listas-table-container','listas-mobile-cards','listas-summary'].forEach(id=>document.getElementById(id)?.classList.remove('hidden'));renderizarGerenciadorListas();}
-function iniciarCronometroSimulado(item){pararCronometroSimulado();let rest=Math.max(0,Number(item.duracaoMinutos)||0)*60;const el=document.getElementById('simulado-timer');const draw=()=>{if(el){const h=Math.floor(rest/3600),m=Math.floor(rest%3600/60),s=rest%60;el.textContent=(h?String(h).padStart(2,'0')+':':'')+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');}};draw();temporizadorSimulado=setInterval(()=>{rest--;draw();if(rest<=0){pararCronometroSimulado();mostrarToast('O tempo configurado para o simulado terminou.');}},1000);}
-function pararCronometroSimulado(){if(temporizadorSimulado){clearInterval(temporizadorSimulado);temporizadorSimulado=null;}}
-function duplicarColecao(id,modo){const item=itemPorId(id);if(!item)return;let qs=item.questoes||[];if(modo==='erros')qs=qs.filter(q=>progressoUsuario[String(q.id)]&&progressoUsuario[String(q.id)].acertou===false);if(modo==='acertos')qs=qs.filter(q=>progressoUsuario[String(q.id)]&&progressoUsuario[String(q.id)].acertou===true);if(modo==='nao-respondidas')qs=qs.filter(q=>!progressoUsuario[String(q.id)]);if(modo==='respondidas')qs=qs.filter(q=>!!progressoUsuario[String(q.id)]);if(!qs.length){mostrarToast('Não há questões para duplicar com esse critério.');return;}const c=JSON.parse(JSON.stringify(item));c.id=Date.now().toString();c.nome=item.nome+' — '+(modo==='tudo'?'cópia':modo);c.data=new Date().toLocaleDateString('pt-BR');c.criadaEm=Date.now();c.questoes=qs;if(item.tipo==='simulado'){simuladosUsuario.push(c);syncDB('simulados',simuladosUsuario);}else{c.tipo='lista';listasUsuario.push(c);syncDB('listas',listasUsuario);}renderizarGerenciadorListas();mostrarToast('Cópia criada; a original foi preservada.');}
-function editarColecao(id){const x=itemPorId(id);if(!x)return;const name=prompt('Novo nome:',x.nome);if(name===null)return;if(!name.trim()){mostrarToast('O nome não pode ficar vazio.');return;}x.nome=name.trim();syncDB(x.tipo==='simulado'?'simulados':'listas',x.tipo==='simulado'?simuladosUsuario:listasUsuario);renderizarGerenciadorListas();}
-function excluirColecao(id){const x=itemPorId(id);if(!x||!confirm('Excluir "'+x.nome+'"? O histórico de respostas será preservado.'))return;if(x.tipo==='simulado'){simuladosUsuario=simuladosUsuario.filter(y=>String(y.id)!==String(id));syncDB('simulados',simuladosUsuario);}else{listasUsuario=listasUsuario.filter(y=>String(y.id)!==String(id));syncDB('listas',listasUsuario);}renderizarGerenciadorListas();mostrarToast('Coleção excluída.');}
-function alternarMenuColecao(id){const e=document.getElementById('menu-colecao-'+id);if(!e)return;document.querySelectorAll('.resp-row-menu').forEach(m=>{if(m!==e)m.classList.add('hidden');});e.classList.toggle('hidden');}
-function abrirItemColecao(id){const x=itemPorId(id);if(x&&x.tipo==='pasta')return abrirPasta(id);mostrarColecaoSalva(x);}
-function renderizarGerenciadorListas(){
- const body=document.getElementById('listas-table-body');if(!body)return;const mob=document.getElementById('listas-mobile-cards'),params=new URLSearchParams(location.search),folder=params.get('pasta'),query=valorSelecionado('busca-listas').toLocaleLowerCase('pt-BR'),kind=valorSelecionado('tipo-listas')||'todos',order=document.getElementById('ordenar-listas')?.dataset.order||'desc';
- let rows=[...listasUsuario,...simuladosUsuario].filter(x=>String(x.pasta_id||'')===String(folder||''));const folders=listasUsuario.filter(x=>x.tipo==='pasta'&&String(x.pasta_id||'')===String(folder||''));if(kind!=='todos')rows=rows.filter(x=>x.tipo===kind);if(query)rows=rows.filter(x=>(x.nome||'').toLocaleLowerCase('pt-BR').includes(query));rows.sort((a,b)=>(Number(a.criadaEm||0)-Number(b.criadaEm||0))*(order==='asc'?1:-1));if(kind==='todos'||kind==='pasta')rows=[...folders.filter(x=>!query||x.nome.toLocaleLowerCase('pt-BR').includes(query)),...rows.filter(x=>x.tipo!=='pasta')];else rows=rows.filter(x=>x.tipo!=='pasta');
- const tq=document.getElementById('listas-total'),tq2=document.getElementById('listas-questoes-total');if(tq)tq.textContent=rows.length;if(tq2)tq2.textContent=rows.reduce((n,x)=>n+(x.questoes||[]).length,0);const empty=document.getElementById('listas-empty'),table=document.getElementById('listas-table-container');if(empty)empty.classList.toggle('hidden',rows.length>0);if(table)table.classList.toggle('hidden',rows.length===0);if(mob)mob.classList.toggle('hidden',rows.length===0);
- const crumb=document.getElementById('listas-breadcrumb');if(crumb){const parent=folder?itemPorId(folder):null;crumb.innerHTML='<a href="/listas">Listas e simulados</a><span>›</span><strong>'+textoSeguro(parent?parent.nome:'Início')+'</strong>';}
- function menu(x){const id=textoSeguro(x.id);return '<div class="resp-row-actions"><button class="resp-icon-button" onclick="alternarMenuColecao(\''+id+'\')" aria-label="Ações">⋮</button><div class="resp-row-menu hidden" id="menu-colecao-'+id+'">'+(x.tipo==='pasta'?'<button onclick="abrirPasta(\''+id+'\')">Abrir pasta</button>':'<button onclick="abrirItemColecao(\''+id+'\')">Abrir</button>')+'<button onclick="editarColecao(\''+id+'\')">Renomear</button>'+(x.tipo==='pasta'?'':'<button onclick="duplicarColecao(\''+id+'\',\'tudo\')">Duplicar</button><button onclick="duplicarColecao(\''+id+'\',\'erros\')">Duplicar erros</button><button onclick="duplicarColecao(\''+id+'\',\'acertos\')">Duplicar acertos</button><button onclick="duplicarColecao(\''+id+'\',\'nao-respondidas\')">Duplicar não respondidas</button><button onclick="duplicarColecao(\''+id+'\',\'respondidas\')">Duplicar respondidas</button>')+'<button onclick="excluirColecao(\''+id+'\')">Excluir</button></div></div>';}
- function row(x){const id=textoSeguro(x.id),qs=x.questoes||[],done=qs.filter(q=>progressoUsuario[String(q.id)]).length,correct=qs.filter(q=>progressoUsuario[String(q.id)]&&progressoUsuario[String(q.id)].acertou).length,label=x.tipo==='pasta'?'Pasta':x.tipo==='simulado'?'Simulado':'Lista';return '<tr><td><button class="resp-collection-name" onclick="'+(x.tipo==='pasta'?'abrirPasta':'abrirItemColecao')+'(\''+id+'\')"><span class="resp-collection-icon">'+(x.tipo==='pasta'?'▰':x.tipo==='simulado'?'◷':'▤')+'</span><span><strong>'+textoSeguro(x.nome)+'</strong><small>'+label+'</small></span></button></td><td>'+label+'</td><td>'+textoSeguro(x.data||'—')+'</td><td>'+qs.length+'</td><td>'+done+'</td><td>'+correct+'</td><td>'+(done-correct)+'</td><td>'+menu(x)+'</td></tr>';}
- body.innerHTML=rows.map(row).join('');
- if(mob)mob.innerHTML=rows.map(x=>'<article class="resp-module-card"><h2>'+textoSeguro(x.nome)+'</h2><p>'+textoSeguro(x.data||'—')+' · '+(x.tipo==='simulado'?'Simulado':x.tipo==='pasta'?'Pasta':'Lista')+' · '+(x.questoes||[]).length+' questões</p><div class="resp-module-card-actions">'+(x.tipo==='pasta'?'<button class="question-action-primary" onclick="abrirPasta(\''+textoSeguro(x.id)+'\')">Abrir pasta</button>':'<button class="question-action-primary" onclick="abrirItemColecao(\''+textoSeguro(x.id)+'\')">Abrir</button>')+menu(x)+'</div></article>').join('');
+function abrirModalLista() {
+    const el = document.getElementById('modal-lista');
+    if (!el) return;
+    el.classList.remove('hidden');
+    document.body.classList.add('overflow-hidden');
+    document.getElementById('nome-lista')?.focus();
 }
+function fecharModalLista() {
+    const el = document.getElementById('modal-lista');
+    if (el) el.classList.add('hidden');
+    document.body.classList.remove('overflow-hidden');
+}
+async function salvarListaAtual() {
+    const input = document.getElementById('nome-lista');
+    const nome = input ? input.value.trim() : '';
+    if (!nome) { mostrarToast('Informe um nome para a lista.', { titulo: 'Lista' }); input?.focus(); return; }
+    const btn = document.getElementById('btn-criar-lista');
+    if (btn) { btn.disabled = true; btn.textContent = 'Criando…'; }
+    try {
+        const carregou = await respGarantirColecoesCarregadas();
+        if (!carregou) throw new Error('Não foi possível sincronizar suas listas antes de salvar.');
+        const data = await carregarQuestoesComFiltros(1000, { somenteIds: true });
+        const ids = respIdsDaRespostaQuestoes(data);
+        if (!ids.length) { mostrarToast('Nenhuma questão corresponde aos filtros atuais.', { titulo: 'Lista' }); return; }
+        const folder = localStorage.getItem('respPastaDestino') || null;
+        listasUsuario.push({ id: Date.now().toString(), tipo: 'lista', nome, data: new Date().toLocaleDateString('pt-BR'), criadaEm: Date.now(), questoes: ids, filtro: respLimparFiltroSnapshot(montarPayloadFiltroCompleto(1000)), pasta_id: folder || null });
+        syncDB('listas', listasUsuario);
+        localStorage.removeItem('respPendingCollection');
+        localStorage.removeItem('respPastaDestino');
+        fecharModalLista();
+        if (input) input.value = '';
+        mostrarToast('Lista criada com ' + ids.length + ' questões.', { titulo: 'Lista' });
+    } catch (e) {
+        mostrarToast(e.message || 'Erro ao criar a lista.', { titulo: 'Lista' });
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Salvar lista'; }
+    }
+}
+
+function abrirModalSimulado() {
+    const el = document.getElementById('modal-simulado');
+    if (!el) return;
+    el.classList.remove('hidden');
+    document.body.classList.add('overflow-hidden');
+    document.getElementById('nome-simulado')?.focus();
+}
+function fecharModalSimulado() {
+    const el = document.getElementById('modal-simulado');
+    if (el) el.classList.add('hidden');
+    document.body.classList.remove('overflow-hidden');
+}
+async function salvarSimuladoAtual() {
+    const n = document.getElementById('nome-simulado');
+    const nome = n ? n.value.trim() : '';
+    const h = parseInt(valorSelecionado('tempo-simulado-h') || '0', 10);
+    const m = parseInt(valorSelecionado('tempo-simulado-m') || '0', 10);
+    const q = parseInt(valorSelecionado('qtd-simulado') || '0', 10);
+    const duration = h * 60 + m;
+    if (!nome) { mostrarToast('Informe um nome para o simulado.', { titulo: 'Simulado' }); n?.focus(); return; }
+    if (duration <= 0 || m < 0 || m > 59 || h < 0 || q < 1 || q > 1000) { mostrarToast('Revise o tempo e a quantidade de questões.', { titulo: 'Simulado' }); return; }
+    const btn = document.getElementById('btn-criar-simulado');
+    if (btn) { btn.disabled = true; btn.textContent = 'Criando…'; }
+    try {
+        const carregou = await respGarantirColecoesCarregadas();
+        if (!carregou) throw new Error('Não foi possível sincronizar seus simulados antes de salvar.');
+        const data = await carregarQuestoesComFiltros(Math.min(q, 1000), { somenteIds: true });
+        const todas = respIdsDaRespostaQuestoes(data);
+        if (!todas.length) { mostrarToast('Nenhuma questão corresponde aos filtros atuais.', { titulo: 'Simulado' }); return; }
+        const folder = localStorage.getItem('respPastaDestino') || null;
+        const questoes = todas.slice(0, q);
+        simuladosUsuario.push({ id: Date.now().toString(), tipo: 'simulado', nome, data: new Date().toLocaleDateString('pt-BR'), criadaEm: Date.now(), duracaoMinutos: duration, questoes, filtro: respLimparFiltroSnapshot(montarPayloadFiltroCompleto(Math.min(q, 1000))), pasta_id: folder || null });
+        syncDB('simulados', simuladosUsuario);
+        localStorage.removeItem('respPendingCollection');
+        localStorage.removeItem('respPastaDestino');
+        fecharModalSimulado();
+        if (n) n.value = '';
+        mostrarToast('Simulado criado com ' + questoes.length + ' questões.', { titulo: 'Simulado' });
+    } catch (e) {
+        mostrarToast(e.message || 'Erro ao criar o simulado.', { titulo: 'Simulado' });
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Criar simulado'; }
+    }
+}
+
+function abrirCriacaoPorFiltro(tipo) {
+    localStorage.setItem('respPendingCollection', tipo);
+    const params = new URLSearchParams(location.search);
+    localStorage.setItem('respPastaDestino', params.get('pasta') || '');
+    window.location.href = '/questoes?acao=' + encodeURIComponent(tipo);
+}
+function abrirModalPasta() {
+    const el = document.getElementById('modal-pasta');
+    if (!el) return;
+    el.classList.remove('hidden');
+    document.body.classList.add('overflow-hidden');
+    document.getElementById('nome-pasta')?.focus();
+}
+function fecharModalPasta() {
+    const el = document.getElementById('modal-pasta');
+    if (el) el.classList.add('hidden');
+    document.body.classList.remove('overflow-hidden');
+}
+async function salvarPasta() {
+    const input = document.getElementById('nome-pasta');
+    const nome = input ? input.value.trim() : '';
+    if (!nome) { mostrarToast('Informe um nome para a pasta.', { titulo: 'Pasta' }); return; }
+    const carregou = await respGarantirColecoesCarregadas();
+    if (!carregou) { mostrarToast('Não foi possível sincronizar suas coleções.', { titulo: 'Pasta' }); return; }
+    listasUsuario.push({ id: Date.now().toString(), tipo: 'pasta', nome, data: new Date().toLocaleDateString('pt-BR'), criadaEm: Date.now(), pasta_id: colecaoPastaAtual || null, questoes: [] });
+    await syncDB('listas', listasUsuario);
+    fecharModalPasta();
+    if (input) input.value = '';
+    renderizarColecoes();
+    mostrarToast('Pasta criada.', { titulo: 'Pasta' });
+}
+function itemPorId(id) {
+    return listasUsuario.find(i => String(i.id) === String(id)) || simuladosUsuario.find(i => String(i.id) === String(id)) || cadernosUsuario.find(i => String(i.id) === String(id));
+}
+function abrirPasta(id) { abrirColecao(id, 'pasta'); }
+function iniciarCronometroSimulado(item) {
+    pararCronometroSimulado();
+    let rest = Math.max(0, Number(item.duracaoMinutos) || 0) * 60;
+    const el = document.getElementById('simulado-timer');
+    const draw = () => {
+        if (!el) return;
+        const h = Math.floor(rest / 3600), m = Math.floor((rest % 3600) / 60), s = rest % 60;
+        el.textContent = (h ? String(h).padStart(2, '0') + ':' : '') + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    };
+    draw();
+    temporizadorSimulado = setInterval(() => {
+        rest--;
+        draw();
+        if (rest <= 0) { pararCronometroSimulado(); mostrarToast('O tempo configurado para o simulado terminou.', { titulo: 'Simulado' }); }
+    }, 1000);
+}
+function pararCronometroSimulado() {
+    if (temporizadorSimulado) { clearInterval(temporizadorSimulado); temporizadorSimulado = null; }
+}
+
 function alternarFavoritoQuestao(id) {
     const questaoId = String(id);
-    const questao = (window.respQuestionCache || {})[questaoId]
-        || favoritosUsuario.find(item => String(item.id) === questaoId);
-    if (!questao) {
-        mostrarToast('Não foi possível localizar os dados desta questão.', { titulo: 'Favoritos' });
-        return;
-    }
+    if (!questaoId) return;
     const indice = favoritosUsuario.findIndex(item => String(item.id) === questaoId);
     const foiFavoritada = indice < 0;
-    if (foiFavoritada) favoritosUsuario.unshift(JSON.parse(JSON.stringify(questao)));
+    if (foiFavoritada) favoritosUsuario.unshift({ id: questaoId });
     else favoritosUsuario.splice(indice, 1);
     syncDB('favoritos', favoritosUsuario);
 
     document.querySelectorAll('[data-question-action="favorite"]').forEach(botao => {
         if (String(botao.dataset.questionId) !== questaoId) return;
         botao.classList.toggle('is-favorite', foiFavoritada);
-        botao.textContent = foiFavoritada ? '★' : '☆';
+        botao.innerHTML = '<img src="/static/icons/icon-' + (foiFavoritada ? 'star-filled' : 'star') + '.svg" alt="">';
         botao.setAttribute('aria-pressed', String(foiFavoritada));
         botao.setAttribute('aria-label', foiFavoritada
             ? 'Remover questão ' + questaoId + ' dos favoritos'
@@ -816,7 +1820,6 @@ function alternarFavoritoQuestao(id) {
         botao.title = foiFavoritada ? 'Remover dos favoritos' : 'Favoritar questão';
     });
 
-    renderizarListaFavoritos();
     mostrarToast(
         foiFavoritada
             ? 'Questão ID ' + questaoId + ' foi favoritada.'
@@ -836,18 +1839,14 @@ function mostrarHistoricoQuestao(id) {
     if (!modal) {
         modal = document.createElement('div');
         modal.id = 'resp-history-modal';
-        modal.className = 'resp-modal-backdrop resp-history-backdrop';
-        modal.addEventListener('click', evento => {
-            if (evento.target === modal) fecharModalHistoricoQuestao();
-        });
+        modal.className = 'modal-backdrop';
+        modal.addEventListener('click', evento => { if (evento.target === modal) fecharModalHistoricoQuestao(); });
         document.body.appendChild(modal);
     }
 
     const linhas = respostas.length
         ? respostas.map((tentativa, indice) => {
-            const data = tentativa.timestamp
-                ? new Date(Number(tentativa.timestamp)).toLocaleString('pt-BR')
-                : 'Data não disponível';
+            const data = tentativa.timestamp ? new Date(Number(tentativa.timestamp)).toLocaleString('pt-BR') : 'Data não disponível';
             const resultado = tentativa.acertou ? 'Acerto' : 'Erro';
             const classeResultado = tentativa.acertou ? 'is-good' : 'is-error';
             const escolhida = textoSeguro(tentativa.escolhida || '—');
@@ -864,19 +1863,23 @@ function mostrarHistoricoQuestao(id) {
         : '<div class="resp-history-empty"><strong>Nenhuma resposta registrada</strong><p>Esta questão ainda não tem tentativas no histórico.</p></div>';
 
     modal.innerHTML = `
-        <section class="resp-modal-card resp-history-card" role="dialog" aria-modal="true" aria-labelledby="resp-history-title" tabindex="-1">
-            <header class="resp-modal-heading resp-history-heading">
-                <div><span class="resp-eyebrow">Registro de respostas</span><h3 id="resp-history-title">Histórico da questão ID ${textoSeguro(questaoId)}</h3><p>${respostas.length} ${respostas.length === 1 ? 'tentativa registrada' : 'tentativas registradas'}</p></div>
-                <button type="button" class="resp-icon-button resp-history-close" aria-label="Fechar histórico">×</button>
+        <section class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="resp-history-title" tabindex="-1">
+            <header class="modal-header">
+                <div>
+                    <span class="eyebrow">Registro de respostas</span>
+                    <h3 id="resp-history-title">Histórico da questão ${textoSeguro(questaoId)}</h3>
+                    <p>${respostas.length} ${respostas.length === 1 ? 'tentativa registrada' : 'tentativas registradas'}</p>
+                </div>
+                <button type="button" class="icon-btn resp-history-close" aria-label="Fechar histórico"><img class="icon icon-sm" src="/static/icons/icon-close.svg" alt=""></button>
             </header>
             <div class="resp-history-list">${linhas}</div>
-            <footer class="resp-history-footer"><button type="button" class="question-action-primary resp-history-close">Fechar</button></footer>
+            <div class="modal-actions"><button type="button" class="btn btn-primary resp-history-close">Fechar</button></div>
         </section>`;
     modal.querySelectorAll('.resp-history-close').forEach(botao => {
         botao.addEventListener('click', fecharModalHistoricoQuestao);
     });
     document.body.classList.add('overflow-hidden');
-    modal.querySelector('.resp-history-card').focus();
+    modal.querySelector('.modal-card')?.focus();
 }
 
 function fecharModalHistoricoQuestao() {
@@ -885,53 +1888,364 @@ function fecharModalHistoricoQuestao() {
     document.body.classList.remove('overflow-hidden');
 }
 
-function renderizarResumoDesempenho(){const ids=Object.keys(progressoUsuario||{}),correct=ids.filter(id=>progressoUsuario[id]?.acertou).length,wrong=ids.length-correct,rate=ids.length?Math.round(correct/ids.length*100):0;[['module-stat-total',ids.length],['module-stat-acertos',correct],['module-stat-erros',wrong],['module-stat-taxa',rate+'%']].forEach(p=>{const el=document.getElementById(p[0]);if(el)el.textContent=p[1];});const h=document.getElementById('desempenho-historico');if(h)h.innerHTML=tentativasUsuario.length?tentativasUsuario.slice(0,30).map(t=>'<div class="resp-activity-item"><span class="resp-activity-dot '+(t.acertou?'is-good':'is-error')+'"></span><div><strong>Questão '+textoSeguro(t.id)+'</strong><p>'+(t.acertou?'Resposta correta':'Resposta incorreta')+' · '+new Date(t.timestamp).toLocaleString('pt-BR')+'</p></div></div>').join(''):'<div class="resp-empty-inline">Respostas novas serão registradas aqui; o progresso já existente segue contabilizado acima.</div>';}
-function renderizarEstudosEmAndamento(){const c=document.getElementById('estudos-atividade');if(!c)return;c.innerHTML=tentativasUsuario.length?tentativasUsuario.slice(0,20).map(t=>'<div class="resp-activity-item"><span class="resp-activity-dot '+(t.acertou?'is-good':'is-error')+'"></span><div><strong>Questão '+textoSeguro(t.id)+'</strong><p>'+(t.acertou?'Acertou':'Errou')+' · '+new Date(t.timestamp).toLocaleString('pt-BR')+'</p></div><a href="/questoes">Praticar →</a></div>').join(''):'<div class="resp-empty-inline">Ainda não há tentativas detalhadas nesta versão. Abra o banco de questões para continuar estudando.</div>';}
-async function renderizarCatalogoMaterias(){const c=document.getElementById('areas-cursos');if(!c)return;try{const d=await(await fetch('/api/categorias')).json(),entries=Object.entries(d||{});c.innerHTML=entries.sort((a,b)=>a[0].localeCompare(b[0],'pt-BR')).map(e=>'<article class="resp-course-item"><span class="resp-course-icon">▤</span><div><h3>'+textoSeguro(e[0])+'</h3><p>'+Number(e[1].count||0).toLocaleString('pt-BR')+' questões no banco</p></div><a href="/questoes?materia='+encodeURIComponent(e[0])+'">Estudar →</a></article>').join('')||'<div class="resp-empty-inline">Nenhuma categoria disponível.</div>';}catch(e){c.innerHTML='<div class="resp-empty-inline">Não foi possível carregar as categorias.</div>';}}
-function renderizarListaFavoritos(){if(!document.querySelector('.page-module-favoritos'))return;const q=favoritosUsuario.filter(x=>x&&x.enunciado&&Array.isArray(x.alternativas));const c=document.getElementById('questoes-container');if(!c)return;if(!q.length)c.innerHTML='<div class="resp-empty-inline">Você ainda não tem questões favoritas. Use “Favoritar” em uma questão do banco.</div>';else renderizarQuestoesUI(q,true);}
-function salvarAnotacaoLeitor(){const input=document.getElementById('ldi-anotacao');if(!input)return;const value=input.value.trim();anotacoesUsuario=anotacoesUsuario.filter(n=>n.chave!=='leitor-geral');if(value)anotacoesUsuario.push({chave:'leitor-geral',texto:value,atualizadaEm:Date.now()});syncDB('anotacoes',anotacoesUsuario);const msg=document.getElementById('ldi-anotacao-salva');if(msg)msg.textContent=value?'Anotação salva em '+new Date().toLocaleString('pt-BR'):'Anotação removida.';mostrarToast(value?'Anotação salva.':'Anotação removida.');}
-function ajustarFonteLeitor(delta){fonteLeitorUsuario=Math.min(26,Math.max(13,(Number(fonteLeitorUsuario)||16)+delta));const e=document.getElementById('ldi-demo-text');if(e)e.style.fontSize=fonteLeitorUsuario+'px';localStorage.setItem('respReaderFont',String(fonteLeitorUsuario));}
-function alternarConclusaoLeitor(){leitorConcluidoUsuario=!leitorConcluidoUsuario;syncDB('leitorConcluido',leitorConcluidoUsuario);const s=document.getElementById('ldi-status'),b=document.getElementById('btn-concluir-leitura');if(s)s.textContent=leitorConcluidoUsuario?'Leitura marcada como concluída':'Leitura não concluída';if(b)b.textContent=leitorConcluidoUsuario?'✓ Concluído':'○ Concluir';}
-function alternarFavoritoLeitor(){const i=favoritosUsuario.findIndex(q=>q.tipo==='material'&&q.id==='ldi-leitor');if(i>=0)favoritosUsuario.splice(i,1);else favoritosUsuario.push({id:'ldi-leitor',tipo:'material',nome:'Leitor de estudo'});syncDB('favoritos',favoritosUsuario);mostrarToast('Preferência de favorito atualizada.');}
-
-
-
-const renderizarQuestoesBaseSuite = renderizarQuestoesUI;
-renderizarQuestoesUI = function(questoes, isCaderno = false) {
-    window.respQuestionCache = window.respQuestionCache || {};
-    (questoes || []).forEach(questao => { window.respQuestionCache[String(questao.id)] = questao; });
-    renderizarQuestoesBaseSuite(questoes, isCaderno);
-    document.querySelectorAll('#questoes-container > div').forEach(card => {
-        const match = card.innerHTML.match(/id="alts-([^"]+)"/);
-        const id = match ? match[1] : '';
-        if (!id) return;
-        const footer = card.querySelector('.question-controls-footer');
-        const actions = footer && footer.querySelector('.resp-question-actions');
-        if (!actions || actions.querySelector('[data-question-action="favorite"]')) return;
-
-        const historico = document.createElement('button');
-        historico.type = 'button';
-        historico.className = 'resp-question-action resp-question-history';
-        historico.dataset.questionAction = 'history';
-        historico.dataset.questionId = id;
-        historico.title = 'Ver histórico da questão ' + id;
-        historico.setAttribute('aria-label', 'Ver histórico da questão ' + id);
-        historico.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l3 2"></path></svg><span>Histórico</span>`;
-        actions.appendChild(historico);
-
-        const ativa = favoritosUsuario.some(item => String(item.id) === String(id));
-        const favorito = document.createElement('button');
-        favorito.type = 'button';
-        favorito.className = 'resp-question-favorite' + (ativa ? ' is-favorite' : '');
-        favorito.dataset.questionAction = 'favorite';
-        favorito.dataset.questionId = id;
-        favorito.textContent = ativa ? '★' : '☆';
-        favorito.setAttribute('aria-pressed', String(ativa));
-        favorito.setAttribute('aria-label', ativa ? 'Remover questão ' + id + ' dos favoritos' : 'Favoritar questão ' + id);
-        favorito.title = ativa ? 'Remover dos favoritos' : 'Favoritar questão';
-        actions.appendChild(favorito);
-    });
+// ==========================================
+// GRÁFICO DE TAXA DE ACERTO (DESEMPENHO)
+// ==========================================
+const PERIODOS_GRAFICO_DESEMPENHO = {
+    '7d': { rotulo: 'Últimos 7 dias', unidade: 'dia', quantidade: 7, por: 'por dia' },
+    '30d': { rotulo: 'Últimos 30 dias', unidade: 'dia', quantidade: 30, por: 'por dia' },
+    '6m': { rotulo: 'Últimos 6 meses', unidade: 'mes', quantidade: 6, por: 'por mês' },
+    '12m': { rotulo: 'Últimos 12 meses', unidade: 'mes', quantidade: 12, por: 'por mês' }
 };
+let periodoGraficoDesempenho = (() => {
+    try {
+        const salvo = localStorage.getItem('respPerfRange');
+        return salvo && PERIODOS_GRAFICO_DESEMPENHO[salvo] ? salvo : '7d';
+    } catch (e) {
+        return '7d';
+    }
+})();
+let _respPerfLarguraAnterior = 0;
+
+function chavePeriodoDesempenho(data, unidade) {
+    const ano = data.getFullYear();
+    const mes = String(data.getMonth() + 1).padStart(2, '0');
+    if (unidade === 'mes') return ano + '-' + mes;
+    return ano + '-' + mes + '-' + String(data.getDate()).padStart(2, '0');
+}
+
+function eventosDesempenhoParaGrafico() {
+    const eventos = [];
+    const ultimaTentativaPorQuestao = new Map();
+    (Array.isArray(tentativasUsuario) ? tentativasUsuario : []).forEach(t => {
+        if (!t) return;
+        const ts = Number(t.timestamp);
+        if (!Number.isFinite(ts) || ts <= 0) return;
+        const id = String(t.id);
+        if (!ultimaTentativaPorQuestao.has(id) || ts > ultimaTentativaPorQuestao.get(id)) {
+            ultimaTentativaPorQuestao.set(id, ts);
+        }
+        eventos.push({ timestamp: ts, acertou: Boolean(t.acertou) });
+    });
+    Object.keys(progressoUsuario || {}).forEach(id => {
+        const p = progressoUsuario[id];
+        if (!p) return;
+        const ts = Number(p.timestamp);
+        if (!Number.isFinite(ts) || ts <= 0) return;
+        const ultima = ultimaTentativaPorQuestao.get(String(id));
+        // A tentativa equivalente já foi contabilizada acima (evita dupla contagem).
+        if (ultima != null && Math.abs(ultima - ts) <= 5000) return;
+        eventos.push({ timestamp: ts, acertou: Boolean(p.acertou) });
+    });
+    return eventos;
+}
+
+function montarBucketsDesempenho(periodo) {
+    const conf = PERIODOS_GRAFICO_DESEMPENHO[periodo] || PERIODOS_GRAFICO_DESEMPENHO['7d'];
+    const buckets = [];
+    const mapa = new Map();
+    const agora = new Date();
+    if (conf.unidade === 'dia') {
+        const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
+        for (let i = conf.quantidade - 1; i >= 0; i--) {
+            const d = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - i);
+            const bucket = { chave: chavePeriodoDesempenho(d, 'dia'), data: d, total: 0, acertos: 0 };
+            buckets.push(bucket);
+            mapa.set(bucket.chave, bucket);
+        }
+    } else {
+        const base = new Date(agora.getFullYear(), agora.getMonth(), 1);
+        for (let i = conf.quantidade - 1; i >= 0; i--) {
+            const d = new Date(base.getFullYear(), base.getMonth() - i, 1);
+            const bucket = { chave: chavePeriodoDesempenho(d, 'mes'), data: d, total: 0, acertos: 0 };
+            buckets.push(bucket);
+            mapa.set(bucket.chave, bucket);
+        }
+    }
+    eventosDesempenhoParaGrafico().forEach(evento => {
+        const d = new Date(evento.timestamp);
+        if (Number.isNaN(d.getTime())) return;
+        const bucket = mapa.get(chavePeriodoDesempenho(d, conf.unidade));
+        if (!bucket) return;
+        bucket.total += 1;
+        if (evento.acertou) bucket.acertos += 1;
+    });
+    return { conf, buckets };
+}
+
+function rotuloCurtoBucketDesempenho(bucket, unidade) {
+    const d = bucket.data;
+    if (unidade === 'mes') return d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
+    return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0');
+}
+
+function rotuloCompletoBucketDesempenho(bucket, unidade) {
+    const d = bucket.data;
+    if (unidade === 'mes') return d.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function indicesRotulosGraficoDesempenho(total, periodo) {
+    if (periodo === '30d') {
+        const idx = [];
+        for (let i = 0; i < total; i += 5) idx.push(i);
+        if (idx[idx.length - 1] !== total - 1) idx.push(total - 1);
+        return idx;
+    }
+    if (periodo === '12m') {
+        const idx = [];
+        for (let i = 1; i < total; i += 2) idx.push(i);
+        if (idx[idx.length - 1] !== total - 1) idx.push(total - 1);
+        return idx;
+    }
+    return Array.from({ length: total }, (_, i) => i);
+}
+
+function definirPeriodoGrafico(periodo) {
+    if (!PERIODOS_GRAFICO_DESEMPENHO[periodo]) return;
+    periodoGraficoDesempenho = periodo;
+    try { localStorage.setItem('respPerfRange', periodo); } catch (e) {}
+    document.querySelectorAll('[data-perf-range]').forEach(botao => {
+        const ativo = botao.getAttribute('data-perf-range') === periodo;
+        botao.classList.toggle('is-active', ativo);
+        botao.setAttribute('aria-pressed', String(ativo));
+    });
+    renderizarGraficoDesempenho();
+}
+
+function renderizarGraficoDesempenho() {
+    const wrap = document.getElementById('desempenho-grafico');
+    if (!wrap) return;
+    const resumoEl = document.getElementById('desempenho-grafico-resumo');
+    document.querySelectorAll('[data-perf-range]').forEach(botao => {
+        const ativo = botao.getAttribute('data-perf-range') === periodoGraficoDesempenho;
+        botao.classList.toggle('is-active', ativo);
+        botao.setAttribute('aria-pressed', String(ativo));
+    });
+
+    const { conf, buckets } = montarBucketsDesempenho(periodoGraficoDesempenho);
+    const total = buckets.reduce((soma, b) => soma + b.total, 0);
+    const acertos = buckets.reduce((soma, b) => soma + b.acertos, 0);
+    const taxa = total ? Math.round((acertos / total) * 100) : 0;
+    _respPerfLarguraAnterior = wrap.clientWidth;
+
+    if (resumoEl) {
+        resumoEl.textContent = total
+            ? `${conf.rotulo} · ${taxa}% de acerto · ${acertos} de ${total} ${total === 1 ? 'resposta' : 'respostas'}`
+            : `${conf.rotulo} · sem respostas registradas`;
+    }
+
+    if (!total) {
+        wrap.innerHTML = '<div class="perf-chart-empty"><strong>Sem respostas neste período</strong><p>Resolva questões para ver sua taxa de acerto ao longo do tempo.</p></div>';
+        return;
+    }
+
+    const largura = Math.max(280, Math.min(760, Math.round(wrap.clientWidth || 640)));
+    const altura = largura < 480 ? 200 : 224;
+    const margem = { topo: 16, direita: 12, baixo: 28, esquerda: 36 };
+    const plotW = largura - margem.esquerda - margem.direita;
+    const plotH = altura - margem.topo - margem.baixo;
+    const baseY = margem.topo + plotH;
+    const passo = plotW / buckets.length;
+    const xDe = i => margem.esquerda + (i + 0.5) * passo;
+    const yDe = pct => baseY - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
+
+    const descricoes = buckets
+        .filter(b => b.total > 0)
+        .map(b => `${rotuloCompletoBucketDesempenho(b, conf.unidade)}: ${Math.round((b.acertos / b.total) * 100)}% (${b.acertos} de ${b.total})`);
+    const ariaLabel = `Taxa de acerto nos ${conf.rotulo.toLowerCase()}: ${taxa}% em ${total} ${total === 1 ? 'resposta' : 'respostas'}. Gráfico de linha ${conf.por}.`;
+    const descricao = `Linha de 0% a 100%. ${descricoes.join('; ')}.`;
+
+    let svg = `<svg class="perf-chart-svg" viewBox="0 0 ${largura} ${altura}" width="100%" height="${altura}" role="img" aria-label="${textoSeguro(ariaLabel)}"><title>Taxa de acerto — ${textoSeguro(conf.rotulo)}</title><desc>${textoSeguro(descricao)}</desc>`;
+
+    [0, 50, 100].forEach(pct => {
+        const y = yDe(pct).toFixed(1);
+        svg += `<line class="perf-chart-grid" x1="${margem.esquerda}" y1="${y}" x2="${margem.esquerda + plotW}" y2="${y}"></line>`;
+        svg += `<text class="perf-chart-axis-label" x="${margem.esquerda - 8}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end">${pct}%</text>`;
+    });
+
+    indicesRotulosGraficoDesempenho(buckets.length, periodoGraficoDesempenho).forEach(i => {
+        svg += `<text class="perf-chart-axis-label" x="${xDe(i).toFixed(1)}" y="${altura - 8}" text-anchor="middle">${textoSeguro(rotuloCurtoBucketDesempenho(buckets[i], conf.unidade))}</text>`;
+    });
+
+    const pontos = buckets
+        .map((b, i) => b.total ? { i, x: xDe(i), y: yDe((b.acertos / b.total) * 100) } : null)
+        .filter(Boolean);
+    if (pontos.length > 1) {
+        const d = pontos.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+        svg += `<path class="perf-chart-line" d="${d}"></path>`;
+    }
+    const ultimoIndice = pontos.length ? pontos[pontos.length - 1].i : -1;
+    const raio = buckets.length > 20 ? 2.6 : 3.2;
+    pontos.forEach(p => {
+        svg += `<circle class="perf-chart-dot${p.i === ultimoIndice ? ' is-latest' : ''}" data-index="${p.i}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${raio}"></circle>`;
+    });
+
+    buckets.forEach((b, i) => {
+        svg += `<rect class="perf-chart-hit" data-index="${i}" x="${(margem.esquerda + i * passo).toFixed(1)}" y="${margem.topo}" width="${passo.toFixed(1)}" height="${plotH}"></rect>`;
+    });
+    svg += '</svg>';
+
+    wrap.innerHTML = `<div class="perf-chart-stage">${svg}</div><div class="perf-chart-tooltip hidden" aria-hidden="true"></div>`;
+
+    const tooltip = wrap.querySelector('.perf-chart-tooltip');
+    const svgEl = wrap.querySelector('.perf-chart-svg');
+    const ocultarTooltip = () => {
+        if (tooltip) tooltip.classList.add('hidden');
+        wrap.querySelectorAll('.perf-chart-dot.is-hovered').forEach(d => d.classList.remove('is-hovered'));
+    };
+    const mostrarTooltip = (rect) => {
+        if (!tooltip || !svgEl) return;
+        const i = Number(rect.getAttribute('data-index'));
+        const bucket = buckets[i];
+        if (!bucket) return;
+        const rotuloData = rotuloCompletoBucketDesempenho(bucket, conf.unidade);
+        if (bucket.total) {
+            const pct = Math.round((bucket.acertos / bucket.total) * 100);
+            tooltip.innerHTML = `<span class="perf-chart-tooltip-date">${textoSeguro(rotuloData)}</span><strong>${pct}% de acerto</strong><span>${bucket.acertos} de ${bucket.total} ${bucket.total === 1 ? 'resposta' : 'respostas'}</span>`;
+        } else {
+            tooltip.innerHTML = `<span class="perf-chart-tooltip-date">${textoSeguro(rotuloData)}</span><strong>Sem respostas</strong>`;
+        }
+        tooltip.classList.remove('hidden');
+        const wrapRect = wrap.getBoundingClientRect();
+        const svgRect = svgEl.getBoundingClientRect();
+        const escalaX = svgRect.width / largura;
+        const escalaY = svgRect.height / altura;
+        const xPonto = (svgRect.left - wrapRect.left) + xDe(i) * escalaX;
+        const yPonto = (svgRect.top - wrapRect.top) + (bucket.total ? yDe((bucket.acertos / bucket.total) * 100) : margem.topo + plotH / 2) * escalaY;
+        const tw = tooltip.offsetWidth;
+        const th = tooltip.offsetHeight;
+        const esquerda = Math.min(Math.max(xPonto, tw / 2 + 4), Math.max(tw / 2 + 4, wrapRect.width - tw / 2 - 4));
+        const topo = Math.max(th + 6, yPonto - 10);
+        tooltip.style.left = esquerda + 'px';
+        tooltip.style.top = topo + 'px';
+        wrap.querySelectorAll('.perf-chart-dot.is-hovered').forEach(d => d.classList.remove('is-hovered'));
+        const ponto = wrap.querySelector(`.perf-chart-dot[data-index="${i}"]`);
+        if (ponto) ponto.classList.add('is-hovered');
+    };
+
+    wrap.querySelectorAll('.perf-chart-hit').forEach(rect => {
+        rect.addEventListener('pointerenter', () => mostrarTooltip(rect));
+        rect.addEventListener('click', evento => {
+            evento.stopPropagation();
+            mostrarTooltip(rect);
+        });
+    });
+    wrap.onpointerleave = ocultarTooltip;
+    wrap.onpointercancel = ocultarTooltip;
+}
+
+let _respPerfResizeTimer = null;
+window.addEventListener('resize', () => {
+    const wrap = document.getElementById('desempenho-grafico');
+    if (!wrap) return;
+    clearTimeout(_respPerfResizeTimer);
+    _respPerfResizeTimer = setTimeout(() => {
+        if (Math.abs(wrap.clientWidth - _respPerfLarguraAnterior) > 8) renderizarGraficoDesempenho();
+    }, 150);
+});
+
+function renderizarResumoDesempenho() {
+    const ids = Object.keys(progressoUsuario || {});
+    const correct = ids.filter(id => progressoUsuario[id] && progressoUsuario[id].acertou).length;
+    const wrong = ids.length - correct;
+    const rate = ids.length ? Math.round((correct / ids.length) * 100) : 0;
+    [['module-stat-total', ids.length], ['module-stat-acertos', correct], ['module-stat-erros', wrong], ['module-stat-taxa', rate + '%']].forEach(([id, valor]) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = valor;
+    });
+    const h = document.getElementById('desempenho-historico');
+    if (!h) return;
+    if (!tentativasUsuario.length) {
+        h.innerHTML = '<div class="empty-inline">Respostas novas serão registradas aqui; o progresso já existente segue contabilizado acima.</div>';
+        return;
+    }
+    h.innerHTML = tentativasUsuario.slice(0, 30).map(t => {
+        const data = t.timestamp ? new Date(t.timestamp).toLocaleString('pt-BR') : 'Data não disponível';
+        return '<div class="activity-item"><span class="activity-dot ' + (t.acertou ? 'is-good' : 'is-error') + '"></span><div><strong>Questão ' + textoSeguro(t.id) + '</strong><p>' + (t.acertou ? 'Resposta correta' : 'Resposta incorreta') + ' · ' + textoSeguro(data) + '</p></div></div>';
+    }).join('');
+}
+
+const RESP_RANK_DEMONSTRACAO = [
+    { nome: 'Lia M.', questoes: 930, taxa: 84, iniciais: 'LM', cor: '#5c93cf', claro: '#d6e7fa' },
+    { nome: 'Rafael C.', questoes: 280, taxa: 89, iniciais: 'RC', cor: '#bb8068', claro: '#f5dfd5' },
+    { nome: 'Nina A.', questoes: 76, taxa: 96, iniciais: 'NA', cor: '#9875bd', claro: '#e8def3' },
+    { nome: 'Caio R.', questoes: 1240, taxa: 76, iniciais: 'CR', cor: '#569a89', claro: '#d5eee5' },
+    { nome: 'Bia S.', questoes: 430, taxa: 67, iniciais: 'BS', cor: '#d18c46', claro: '#f8e7ce' },
+    { nome: 'Theo F.', questoes: 1780, taxa: 82, iniciais: 'TF', cor: '#7383bd', claro: '#e0e5f8' }
+];
+
+function respRankTamanhoBolha(questoes, taxa) {
+    const tamanho = 54 + Math.sqrt(Math.max(0, Number(questoes) || 0)) * (0.55 + Math.max(0, Math.min(100, Number(taxa) || 0)) / 100) * 1.25;
+    return Math.round(Math.max(66, Math.min(142, tamanho)));
+}
+
+function renderizarRankDesempenho() {
+    const toggle = document.getElementById('rank-participation-toggle');
+    const wrap = document.getElementById('rank-network-wrap');
+    const board = document.getElementById('rank-network-board');
+    if (!toggle || !wrap || !board) return;
+    toggle.checked = Boolean(rankingParticiparUsuario);
+    const label = document.getElementById('rank-participation-label');
+    if (label) label.textContent = rankingParticiparUsuario ? 'Participando' : 'Desativado';
+    wrap.hidden = !rankingParticiparUsuario;
+    if (!rankingParticiparUsuario) {
+        board.replaceChildren();
+        return;
+    }
+
+    const registros = Object.values(progressoUsuario || {});
+    const total = registros.length;
+    const acertos = registros.filter(registro => registro && registro.acertou).length;
+    const taxa = total ? Math.round((acertos / total) * 100) : 0;
+    const nome = currentUser === 'visitante' ? 'Você' : currentUser;
+    const participantes = [{
+        nome: nome,
+        questoes: total,
+        taxa: taxa,
+        iniciais: (nome || 'U').slice(0, 2).toLocaleUpperCase('pt-BR'),
+        cor: '#367bc6',
+        claro: '#dcecff',
+        avatar: respNormalizarAvatar(avatarUsuario),
+        atual: true
+    }].concat(RESP_RANK_DEMONSTRACAO);
+
+    board.innerHTML = participantes.map(participante => {
+        const tamanho = respRankTamanhoBolha(participante.questoes, participante.taxa);
+        const nomeSeguro = textoSeguro(participante.nome);
+        const detalhe = respFormatoNumero(participante.questoes) + (participante.questoes === 1 ? ' questão' : ' questões');
+        const avatar = participante.avatar
+            ? '<img src="' + textoSeguro(participante.avatar) + '" alt="Foto de ' + nomeSeguro + '" loading="lazy" decoding="async">'
+            : '<span class="rank-bubble-initial" aria-hidden="true">' + textoSeguro(participante.iniciais) + '</span>';
+        return '<article class="rank-network-node' + (participante.atual ? ' is-current' : '') + '" style="--rank-bubble-size:' + tamanho + 'px;--rank-bubble-color:' + participante.cor + ';--rank-bubble-light:' + participante.claro + '" aria-label="' + nomeSeguro + ': ' + participante.taxa + '% de acerto em ' + textoSeguro(detalhe) + (participante.atual ? ', sua conta' : ', perfil fictício de demonstração') + '">' +
+            '<div class="rank-bubble" title="' + nomeSeguro + ' · ' + participante.taxa + '% · ' + textoSeguro(detalhe) + '">' + avatar + '<span class="rank-bubble-rate">' + participante.taxa + '%</span></div>' +
+            '<span class="rank-node-name">' + nomeSeguro + (participante.atual ? ' · você' : '') + '</span>' +
+            '<span class="rank-node-count">' + textoSeguro(detalhe) + '</span></article>';
+    }).join('');
+}
+
+function inicializarRankDesempenho() {
+    const toggle = document.getElementById('rank-participation-toggle');
+    if (!toggle || toggle.dataset.rankBound === 'true') return;
+    toggle.dataset.rankBound = 'true';
+    toggle.addEventListener('change', async () => {
+        rankingParticiparUsuario = toggle.checked;
+        renderizarRankDesempenho();
+        const status = document.getElementById('rank-save-status');
+        if (status) {
+            status.className = 'rank-save-status';
+            status.textContent = 'Salvando preferência…';
+        }
+        const salvo = await syncDB('rankingParticipar', rankingParticiparUsuario);
+        if (status) {
+            status.textContent = salvo ? 'Preferência salva nesta conta.' : 'Não foi possível sincronizar agora; a preferência segue neste dispositivo.';
+            status.classList.toggle('is-success', salvo);
+            status.classList.toggle('is-error', !salvo);
+        }
+    });
+    renderizarRankDesempenho();
+}
+
 document.addEventListener('click', evento => {
     const acao = evento.target.closest('[data-question-action]');
     if (acao) {
@@ -950,22 +2264,208 @@ document.addEventListener('keydown', evento => {
     }
 });
 
-function renderizarAgendaDashboard(){
- const list=document.getElementById('agenda-list');if(!list)return;
- const today=new Date(),iso=today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0')+'-'+String(today.getDate()).padStart(2,'0');
- const date=document.getElementById('agenda-data');if(date&&!date.value)date.value=iso;
- const label=document.getElementById('agenda-data-atual');if(label)label.textContent=today.toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'long'});
- if(!agendaUsuario.length){list.innerHTML='<div class="resp-empty-inline">Nenhuma tarefa adicionada. Use o formulário acima para organizar sua revisão.</div>';return;}
- list.innerHTML=agendaUsuario.slice().sort((a,b)=>(a.data||'').localeCompare(b.data||'')).map(task=>'<div class="resp-activity-item"><input type="checkbox" '+(task.concluida?'checked':'')+' onchange="alternarTarefaAgenda(\''+textoSeguro(task.id)+'\',this.checked)" aria-label="Marcar tarefa como concluída"><div class="'+(task.concluida?'is-complete':'')+'"><strong>'+textoSeguro(task.titulo)+'</strong><p>'+textoSeguro(task.data||'Sem data')+'</p></div><button type="button" class="resp-icon-button" onclick="removerTarefaAgenda(\''+textoSeguro(task.id)+'\')" aria-label="Remover tarefa">×</button></div>').join('');
-}
-async function adicionarTarefaAgenda(event){
- event.preventDefault();const titulo=valorSelecionado('agenda-tarefa'),data=valorSelecionado('agenda-data');if(!titulo||!data)return;
- agendaUsuario.push({id:Date.now().toString(),titulo:titulo,data:data,concluida:false,criadaEm:Date.now()});await syncDB('agenda',agendaUsuario);
- const input=document.getElementById('agenda-tarefa');if(input)input.value='';renderizarAgendaDashboard();mostrarToast('Tarefa adicionada ao planejamento.');
-}
-function alternarTarefaAgenda(id,checked){const task=agendaUsuario.find(t=>String(t.id)===String(id));if(!task)return;task.concluida=Boolean(checked);syncDB('agenda',agendaUsuario);renderizarAgendaDashboard();}
-function removerTarefaAgenda(id){agendaUsuario=agendaUsuario.filter(t=>String(t.id)!==String(id));syncDB('agenda',agendaUsuario);renderizarAgendaDashboard();mostrarToast('Tarefa removida.');}
+let respAssuntoFracoDashboardToken = 0;
+async function renderizarAssuntoFracoDashboard() {
+    const texto = document.getElementById('dashboard-weak-topic-text');
+    if (!texto) return;
+    const token = ++respAssuntoFracoDashboardToken;
+    const progresso = typeof progressoUsuario !== 'undefined' && progressoUsuario && typeof progressoUsuario === 'object'
+        ? progressoUsuario : {};
+    const ids = Object.entries(progresso)
+        .filter(([, estado]) => estado && Number(estado.timestamp) > 0 && estado.escolhida && estado.escolhida !== '-')
+        .map(([id]) => String(id));
+    if (!ids.length) {
+        texto.textContent = 'Ainda não há questões respondidas para analisar.';
+        return;
+    }
 
+    const cache = window.respQuestionCache = window.respQuestionCache || {};
+    const faltantes = ids.filter(id => !cache[id]);
+    try {
+        for (let inicio = 0; inicio < faltantes.length; inicio += 4000) {
+            const resposta = await fetch('/api/questoes/por-ids', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ids: faltantes.slice(inicio, inicio + 4000) })
+            });
+            if (!resposta.ok) throw new Error('Falha ao carregar assuntos');
+            const dados = await resposta.json();
+            (Array.isArray(dados.questoes) ? dados.questoes : []).forEach(questao => {
+                if (questao && questao.id != null) cache[String(questao.id)] = questao;
+            });
+        }
+    } catch (_) {
+        if (token === respAssuntoFracoDashboardToken) texto.textContent = 'Não foi possível analisar os assuntos agora.';
+        return;
+    }
+    if (token !== respAssuntoFracoDashboardToken) return;
+
+    const assuntos = new Map();
+    ids.forEach(id => {
+        const estado = progresso[id];
+        const questao = cache[id];
+        if (!questao) return;
+        const temas = Array.isArray(questao.temas_dinamicos) ? questao.temas_dinamicos : [];
+        const assunto = String(questao.assunto || temas[1] || '').trim();
+        if (!assunto) return;
+        const registro = assuntos.get(assunto) || { total: 0, erros: 0 };
+        registro.total++;
+        if (!estado.acertou) registro.erros++;
+        assuntos.set(assunto, registro);
+    });
+
+    const ranking = Array.from(assuntos, ([assunto, dados]) => ({ assunto, ...dados }))
+        .filter(item => item.erros > 0)
+        .sort((a, b) => (b.erros / b.total) - (a.erros / a.total) || b.erros - a.erros || b.total - a.total);
+    if (!ranking.length) {
+        texto.textContent = assuntos.size ? 'Até agora, sem erros registrados por assunto.' : 'Não há assuntos cadastrados nas questões respondidas.';
+        return;
+    }
+    const pior = ranking[0];
+    texto.textContent = pior.assunto;
+}
+
+let respUltimoSubtemaDashboard = '';
+let respUltimoTemaDashboard = '';
+let respUltimoSubtemaQuestaoId = '';
+let respSugestaoRevisaoToken = 0;
+
+async function renderizarSugestaoRevisaoDashboard() {
+    const subtemaEl = document.getElementById('agenda-sugestao-subtema');
+    const temaEl = document.getElementById('agenda-sugestao-tema');
+    const texto = document.getElementById('agenda-sugestao-texto');
+    const botao = document.getElementById('agenda-sugestao-botao');
+    if (!subtemaEl || !temaEl || !texto || !botao) return;
+    const token = ++respSugestaoRevisaoToken;
+    const tentativas = Array.isArray(tentativasUsuario) ? tentativasUsuario : [];
+    const ultima = tentativas.reduce((maisRecente, item) => {
+        const ts = Number(item && item.timestamp) || 0;
+        return ts > (Number(maisRecente && maisRecente.timestamp) || 0) ? item : maisRecente;
+    }, null);
+    if (!ultima || ultima.id == null) {
+        respUltimoSubtemaDashboard = '';
+        respUltimoTemaDashboard = '';
+        respUltimoSubtemaQuestaoId = '';
+        subtemaEl.textContent = 'Nenhum subtema recente';
+        temaEl.textContent = '—';
+        texto.textContent = 'Responda uma questão para receber uma sugestão de revisão.';
+        botao.disabled = true;
+        return;
+    }
+    const id = String(ultima.id);
+    let questao = (window.respQuestionCache || {})[id];
+    if (!questao) {
+        subtemaEl.textContent = 'Carregando subtema…';
+        temaEl.textContent = '—';
+        botao.disabled = true;
+        try {
+            const resposta = await fetch(`/api/questoes/${encodeURIComponent(id)}`);
+            if (!resposta.ok) throw new Error('Questão indisponível');
+            questao = await resposta.json();
+            window.respQuestionCache = window.respQuestionCache || {};
+            window.respQuestionCache[id] = questao;
+        } catch (_) {
+            if (token === respSugestaoRevisaoToken) {
+                subtemaEl.textContent = 'Subtema indisponível';
+                temaEl.textContent = '—';
+                texto.textContent = 'Não foi possível carregar os dados da última questão.';
+            }
+            return;
+        }
+    }
+    if (token !== respSugestaoRevisaoToken) return;
+    const temas = Array.isArray(questao.temas_dinamicos) ? questao.temas_dinamicos : [];
+    const subtema = String(questao.subassunto || temas[2] || '').trim();
+    const tema = String(questao.assunto || temas[1] || '').trim();
+    respUltimoSubtemaDashboard = subtema;
+    respUltimoTemaDashboard = tema;
+    respUltimoSubtemaQuestaoId = id;
+    subtemaEl.textContent = subtema || 'Subtema não cadastrado';
+    temaEl.textContent = tema || 'Tema não cadastrado';
+    if (!subtema) {
+        texto.textContent = 'A última questão não tem um subtema cadastrado para revisão.';
+        botao.disabled = true;
+        return;
+    }
+    texto.textContent = 'Quer agendar a revisão para daqui a sete dias?';
+    botao.disabled = false;
+}
+
+async function agendarRevisaoDashboard() {
+    const botao = document.getElementById('agenda-sugestao-botao');
+    const status = document.getElementById('agenda-sugestao-status');
+    if (!respUltimoSubtemaDashboard || !respUltimoSubtemaQuestaoId || !botao) return;
+    if (agendaUsuario.some(t => t && t.origem === 'revisao-dashboard' && String(t.questaoId) === respUltimoSubtemaQuestaoId && !t.concluida)) {
+        if (status) status.textContent = 'Essa revisão já está agendada.';
+        return;
+    }
+    const data = new Date();
+    data.setDate(data.getDate() + 7);
+    const iso = `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`;
+    const titulo = `Revisar ${respUltimoSubtemaDashboard} — ${respUltimoTemaDashboard || 'tema não informado'}`;
+    definirCarregandoBotao(botao, true, 'Agendando…');
+    agendaUsuario.push({ id: Date.now().toString(), titulo, data: iso, concluida: false, criadaEm: Date.now(), origem: 'revisao-dashboard', questaoId: respUltimoSubtemaQuestaoId });
+    await syncDB('agenda', agendaUsuario);
+    if (status) status.textContent = 'Revisão agendada para daqui a sete dias.';
+    definirCarregandoBotao(botao, false, 'Agendado');
+    botao.disabled = true;
+    mostrarToast('Revisão agendada para daqui a sete dias.', { titulo: 'Revisão espaçada' });
+}
+
+function renderizarAgendaDashboard() {
+    const list = document.getElementById('agenda-list');
+    if (!list) return;
+    const today = new Date();
+    const iso = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+    const date = document.getElementById('agenda-data');
+    if (date && !date.value) date.value = iso;
+    const label = document.getElementById('agenda-data-atual');
+    if (label) label.textContent = today.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
+    if (!agendaUsuario.length) {
+        list.innerHTML = '<div class="empty-inline">Nenhuma tarefa adicionada. Use o formulário acima para organizar sua revisão.</div>';
+        return;
+    }
+    list.innerHTML = agendaUsuario.slice().sort((a, b) => String(a.data || '').localeCompare(String(b.data || ''))).map(task => {
+        const id = textoSeguro(task.id);
+        const concluida = task.concluida ? 'checked' : '';
+        return '<div class="activity-item"><input type="checkbox" ' + concluida + ' onchange="alternarTarefaAgenda(\'' + id + '\', this.checked)" aria-label="Marcar tarefa como concluída"><div class="' + (task.concluida ? 'is-complete' : '') + '"><strong>' + textoSeguro(task.titulo) + '</strong><p>' + textoSeguro(task.data || 'Sem data') + '</p></div><button type="button" class="icon-btn" onclick="removerTarefaAgenda(\'' + id + '\')" aria-label="Remover tarefa"><img class="icon icon-sm" src="/static/icons/icon-close.svg" alt=""></button></div>';
+    }).join('');
+}
+async function adicionarTarefaAgenda(event) {
+    event.preventDefault();
+    const tituloEl = document.getElementById('agenda-tarefa');
+    const dataEl = document.getElementById('agenda-data');
+    limparErroCampo(tituloEl);
+    limparErroCampo(dataEl);
+    const titulo = tituloEl ? tituloEl.value.trim() : '';
+    const data = dataEl ? dataEl.value : '';
+    let valido = true;
+    if (!titulo) { marcarErroCampo(tituloEl, 'Descreva a tarefa de estudo.'); valido = false; }
+    if (!data) { marcarErroCampo(dataEl, 'Escolha uma data.'); valido = false; }
+    if (!valido) { focarPrimeiroErro(document.getElementById('agenda-form')); return; }
+    const form = document.getElementById('agenda-form');
+    const btn = form ? form.querySelector('button[type="submit"]') : null;
+    definirCarregandoBotao(btn, true, 'Adicionando…');
+    agendaUsuario.push({ id: Date.now().toString(), titulo: titulo, data: data, concluida: false, criadaEm: Date.now() });
+    await syncDB('agenda', agendaUsuario);
+    if (tituloEl) tituloEl.value = '';
+    renderizarAgendaDashboard();
+    definirCarregandoBotao(btn, false, 'Adicionar');
+    mostrarToast('Tarefa adicionada ao planejamento.', { titulo: 'Agenda' });
+}
+function alternarTarefaAgenda(id, checked) {
+    const task = agendaUsuario.find(t => String(t.id) === String(id));
+    if (!task) return;
+    task.concluida = Boolean(checked);
+    syncDB('agenda', agendaUsuario);
+    renderizarAgendaDashboard();
+}
+function removerTarefaAgenda(id) {
+    agendaUsuario = agendaUsuario.filter(t => String(t.id) !== String(id));
+    syncDB('agenda', agendaUsuario);
+    renderizarAgendaDashboard();
+    mostrarToast('Tarefa removida.', { titulo: 'Agenda' });
+}
 
 // Biblioteca de mídia do Google Drive: navegação e visualização sem operações de escrita.
 const RESP_ACERVO_DRIVE_ID = "13tBBSrXMsu2NGW0jCSvrzIE9epV-Bw47";
@@ -979,19 +2479,117 @@ const respDriveState = {
     loading: false,
     loaded: false
 };
+const RESP_ACERVO_CATALOGO = {
+    "1Po3q5_I18Ll8uvrVp9er1OcKhj_8J---KL1aYGr8bxo": { nome: "Comece por aqui", detalhe: "Orientações para usar a biblioteca", tipo: "Guia", ordem: 0 },
+    "1mWW-hvdDEMrnS-oVKYp-nEujRk0ai8pZ": { nome: "MedCof — Extensivo", detalhe: "Aulas e apostilas", tipo: "Extensivo", ordem: 10 },
+    "1NLnUicdN4qYCn_kgJiIV3MTPwN2X4wvR": { nome: "MedCurso — Extensivo", detalhe: "Aulas e apostilas", tipo: "Extensivo", ordem: 20 },
+    "153Wxc8y9tng1RXGG7LJJiRCWoazwe74x": { nome: "Medcel / Afya — Extensivo", detalhe: "Apostilas", tipo: "Extensivo", ordem: 30 },
+    "1im6eAZkhAQCB4lkg_S44uEoW-edxl47f": { nome: "Medway — Extensivo (Bases)", detalhe: "Curso extensivo", tipo: "Extensivo", ordem: 40 },
+    "1I-vkkwopAJ47G38ahuhAhYZjVzZNbpTf": { nome: "SanarFlix — Ciclo Básico", detalhe: "Curso e materiais", tipo: "Ciclo básico", ordem: 50 },
+    "1_aWUqyXEqlikzESmyAjm1qdWui9EwFv6": { nome: "EMed — 2024", detalhe: "Apostilas e questões", tipo: "Apostilas + questões", ordem: 60 },
+    "1CG63j8voYMjWvObR8xiInrP3UZfsDK_8": { nome: "EMed — 2025", detalhe: "Apostilas", tipo: "Apostilas", ordem: 70 },
+    "1oYrT9v9mjoYf4C4Dc7FsQmdI7eAL8_Ul": { nome: "Estratégia — Revalida 2024", detalhe: "Curso preparatório", tipo: "Revalida", ordem: 80 },
+    "1bzGcfSTr0TPTZoBZV4D6B5E-FyyB3l1w": { nome: "Estratégia — Prova Prática Online", detalhe: "Treino prático", tipo: "Prova prática", ordem: 90 },
+    "1MxMo0GzWSW5qVTLdsbQ6tNxYL4uj49GR": { nome: "ACLS e PALS", detalhe: "Curso de suporte avançado", tipo: "Especialidade", ordem: 100 },
+    "1j14Zfpj4Cac-7yP7Jvf8UfmHrph3yZkd": { nome: "MedCof — R+ Clínica Médica", detalhe: "Preparação para residência", tipo: "R+", ordem: 110 },
+    "1YxANRq1V72aVgHD4nx_0fkNgmRXR_fGz": { nome: "MedCurso — R+ Clínica Médica", detalhe: "Preparação para residência", tipo: "R+", ordem: 120 },
+    "1ICj9v3aJ3OO-peSz4HKoBj5MsqfU9Tx6": { nome: "Medway — Radiologia", detalhe: "Curso de especialidade", tipo: "Especialidade", ordem: 130 },
+    "1c67p40CerPv00nrUbhsqATIrZAKQ9Ez2": { nome: "Medway — ATB 2026", detalhe: "Antibioticoterapia", tipo: "Especialidade", ordem: 140 },
+    "1BiMSBL65psBFHcjIVQQRcu8kdGHsWt18": { nome: "Medway — Pszerado", detalhe: "Material do curso", tipo: "Curso", ordem: 150 },
+    "1wZxNN4kPyJuW8QJyY_MRVgaP2YUpcfcA": { nome: "MedReview — Questões", detalhe: "Banco de questões", tipo: "Questões", ordem: 160 },
+    "1x5VkNxby21xxwsfs6waUSJUMJf2N5MKZ": { nome: "TADE Clinicagem", detalhe: "Apostilas e materiais", tipo: "Apostilas", ordem: 170 },
+    "14HOe8cqsB3nd0TLXI4NRAiJcy93KxfCC": { nome: "MedCurso — PDFs do Extensivo", detalhe: "Apostilas em PDF", tipo: "PDFs", ordem: 180 },
+    "1NeVlhn8JcFkpT9WLYelKidOXKchauPJ_": { nome: "Casal MedResumos", detalhe: "Resumos de estudo", tipo: "Resumos", ordem: 190 },
+    "1bISK9hw0L5WSUQe8CwagHqeoMjew-WaK": { nome: "Plantãozinho — Resumos", detalhe: "Revisão rápida", tipo: "Resumos", ordem: 200 },
+    "1QZF4EBCRXlIX1cvmFAx-B7YkkNnqglKT": { nome: "Residência — Cronogramas e incidências", detalhe: "Planejamento de estudo", tipo: "Planejamento", ordem: 210 },
+    "1of5LXk6356MWq-85JPxGOsMqttbwfudy": { nome: "Biblioteca de livros", detalhe: "Livros para consulta", tipo: "Livros", ordem: 220 }
+};
+const RESP_CURSOS_DESTAQUE = [
+    {
+        id: "1NLnUicdN4qYCn_kgJiIV3MTPwN2X4wvR",
+        brand: "MEDCURSO",
+        brandTag: "EXTENSIVO",
+        nome: "MedCurso — Extensivo",
+        detalhe: "Aulas e apostilas organizadas por especialidade",
+        capa: "/static/covers/medcurso.svg",
+        acento: "#c9b7ff",
+        destaque: "#a435f0"
+    },
+    {
+        id: "1j14Zfpj4Cac-7yP7Jvf8UfmHrph3yZkd",
+        brand: "MEDCOF",
+        brandTag: "R+ CLÍNICA MÉDICA",
+        nome: "MedCof — R+ Clínica Médica",
+        detalhe: "Preparação para residência em Clínica Médica",
+        capa: "/static/covers/medcof-r-clinica.svg",
+        acento: "#aef3ff",
+        destaque: "#0e8fb8"
+    }
+];
+const RESP_CURSOS_ESPECIAIS = {
+    "1NLnUicdN4qYCn_kgJiIV3MTPwN2X4wvR": {
+        brand: "MEDCURSO", brandTag: "CURSO ONLINE", nome: "MedCurso — Extensivo",
+        detalhe: "Aulas e apostilas por especialidade",
+        capa: "/static/covers/medcurso.svg", acento: "#c9b7ff", destaque: "#a435f0", apostila: true
+    },
+    "1YxANRq1V72aVgHD4nx_0fkNgmRXR_fGz": {
+        brand: "MEDCURSO", brandTag: "R+ CLÍNICA MÉDICA", nome: "MedCurso — R+ Clínica Médica",
+        detalhe: "Preparação para residência em Clínica Médica",
+        capa: "/static/covers/medcurso.svg", acento: "#c9b7ff", destaque: "#a435f0", apostila: true
+    },
+    "1j14Zfpj4Cac-7yP7Jvf8UfmHrph3yZkd": {
+        brand: "MEDCOF", brandTag: "R+ CLÍNICA MÉDICA", nome: "MedCof — R+ Clínica Médica",
+        detalhe: "Preparação para residência em Clínica Médica",
+        capa: "/static/covers/medcof-r-clinica.svg", acento: "#aef3ff", destaque: "#0e8fb8", apostila: false
+    }
+};
+function driveCursoEspecial(id) {
+    return RESP_CURSOS_ESPECIAIS[String(id || "")] || null;
+}
 
 function driveEscapar(valor) {
     return String(valor == null ? "" : valor).replace(/[&<>"']/g, function (caractere) {
         return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[caractere];
     });
 }
+function driveArquivoId(arquivo) {
+    return arquivo && arquivo.shortcutDetails && arquivo.shortcutDetails.targetId
+        ? arquivo.shortcutDetails.targetId
+        : arquivo.id;
+}
+function driveMimeType(arquivo) {
+    return arquivo && arquivo.shortcutDetails && arquivo.shortcutDetails.targetMimeType
+        ? arquivo.shortcutDetails.targetMimeType
+        : (arquivo && arquivo.mimeType) || "";
+}
+function driveResourceKey(arquivo) {
+    return arquivo && arquivo.shortcutDetails && arquivo.shortcutDetails.targetResourceKey
+        ? arquivo.shortcutDetails.targetResourceKey
+        : arquivo && arquivo.resourceKey;
+}
 function driveTipo(arquivo) {
-    const mime = String(arquivo.mimeType || "").toLowerCase();
+    const mime = String(driveMimeType(arquivo)).toLowerCase();
     if (mime === "application/vnd.google-apps.folder") return "folder";
     if (mime === "application/pdf" || /\.pdf$/i.test(arquivo.name || "")) return "pdf";
     if (mime.indexOf("image/") === 0) return "image";
     if (mime.indexOf("video/") === 0) return "video";
+    if (mime === "text/html" || /\.html?$/i.test(arquivo.name || "")) return "html";
+    if (mime === "text/plain" || /\.txt$/i.test(arquivo.name || "")) return "txt";
+    if (/application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|application\/vnd\.ms-word\.document|application\/vnd\.google-apps\.document/.test(mime) || /\.docx?$/i.test(arquivo.name || "")) return "doc";
     return "other";
+}
+function driveMeta(arquivo) {
+    return RESP_ACERVO_CATALOGO[driveArquivoId(arquivo)] || RESP_ACERVO_CATALOGO[arquivo.id] || null;
+}
+function driveNomeExibicao(arquivo) {
+    const meta = driveMeta(arquivo);
+    if (meta) return meta.nome;
+    const nome = String(arquivo.name || "Arquivo sem nome")
+        .replace(/^\[[^\]]+\]\s*/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    const nomesCorrigidos = { "Oftamologia": "Oftalmologia", "Obstetricia": "Obstetrícia", "Especialidades cirurgicas": "Especialidades cirúrgicas" };
+    return nomesCorrigidos[nome] || nome;
 }
 function driveTamanho(valor) {
     const bytes = Number(valor || 0);
@@ -1002,11 +2600,28 @@ function driveTamanho(valor) {
     return (bytes / (1024 * 1024 * 1024)).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " GB";
 }
 function driveUrlVisualizacao(arquivo, tipo) {
-    const id = encodeURIComponent(arquivo.id);
-    const chave = arquivo.resourceKey ? "&resourcekey=" + encodeURIComponent(arquivo.resourceKey) : "";
+    const id = encodeURIComponent(driveArquivoId(arquivo));
+    const resourceKey = driveResourceKey(arquivo);
+    const chave = resourceKey ? "&resourcekey=" + encodeURIComponent(resourceKey) : "";
+    const mime = String(driveMimeType(arquivo)).toLowerCase();
     if (tipo === "image") return "https://drive.google.com/uc?export=view&id=" + id + chave;
+    if (tipo === "doc" && mime === "application/vnd.google-apps.document") {
+        return "https://docs.google.com/document/d/" + id + "/preview";
+    }
     return "https://drive.google.com/file/d/" + id + "/preview" +
-        (arquivo.resourceKey ? "?resourcekey=" + encodeURIComponent(arquivo.resourceKey) : "");
+        (resourceKey ? "?resourcekey=" + encodeURIComponent(resourceKey) : "");
+}
+function driveUrlApostila(arquivo) {
+    const parametros = new URLSearchParams({ id: driveArquivoId(arquivo) });
+    const resourceKey = driveResourceKey(arquivo);
+    if (resourceKey) parametros.set("resourceKey", resourceKey);
+    return "/api/materiais/drive/html?" + parametros.toString();
+}
+function driveUrlTexto(arquivo) {
+    const parametros = new URLSearchParams({ id: driveArquivoId(arquivo) });
+    const resourceKey = driveResourceKey(arquivo);
+    if (resourceKey) parametros.set("resourceKey", resourceKey);
+    return "/api/materiais/drive/text?" + parametros.toString();
 }
 function driveAtualizarStatus(mensagem, estado) {
     const status = document.getElementById("drive-status");
@@ -1026,43 +2641,154 @@ function driveRenderizarBreadcrumbs() {
             driveEscapar(pasta.name) + '</button>';
     }).join("");
 }
+function driveRenderizarCabecalhoCurso() {
+    const cabecalho = document.getElementById("drive-course-header");
+    const curriculo = document.getElementById("drive-course-curriculum");
+    if (!cabecalho) return;
+    const curso = respDriveState.stack.length > 1 ? respDriveState.stack[1] : null;
+    const meta = curso ? RESP_ACERVO_CATALOGO[curso.id] : null;
+    cabecalho.hidden = !curso;
+    if (!curso) {
+        cabecalho.innerHTML = "";
+        if (curriculo) { curriculo.hidden = true; curriculo.innerHTML = ""; }
+        return;
+    }
+    const especial = driveCursoEspecial(curso.id);
+    if (especial) {
+        const modulos = respDriveState.stack.length === 2
+            ? respDriveState.files.filter(function (arquivo) { return driveTipo(arquivo) === "folder"; }).length
+            : null;
+        cabecalho.className = "drive-course-header drive-medcurso-hero";
+        cabecalho.style.setProperty("--hero-accent", especial.acento);
+        cabecalho.style.setProperty("--hero-cta", especial.destaque);
+        if (curriculo) {
+            const unidade = especial.apostila ? "especialidade" : "tema";
+            curriculo.hidden = modulos === null;
+            curriculo.innerHTML = modulos === null ? "" : '<div><h3>Conteúdo do curso</h3><p>' + modulos + (modulos === 1 ? " módulo organizado" : " módulos organizados") + ' por ' + unidade + '</p></div><span class="drive-curriculum-note">Selecione um ' + (especial.apostila ? "especialidade" : "tema") + ' para acessar as aulas e materiais</span>';
+        }
+        cabecalho.innerHTML = '<img class="drive-hero-cover" src="' + driveEscapar(especial.capa) + '" alt="" loading="lazy">' +
+            '<div class="drive-medcurso-copy"><span class="drive-medcurso-brand">' + driveEscapar(especial.brand) + ' <span>' + driveEscapar(especial.brandTag) + '</span></span>' +
+            '<h2>' + driveEscapar(especial.nome) + '</h2>' +
+            '<p>' + driveEscapar(especial.detalhe) + '</p>' +
+            '<a class="drive-medcurso-cta" href="#drive-grid">Explorar conteúdo <span aria-hidden="true">↓</span></a></div>' +
+            '<div class="drive-medcurso-summary"><span class="drive-medcurso-summary-label">CURRÍCULO</span><strong>' +
+            (modulos === null ? "Por especialidades" : modulos + (modulos === 1 ? " módulo" : " módulos")) +
+            '</strong><span>Pastas organizadas para estudar por tema</span></div>';
+        return;
+    }
+    cabecalho.style.removeProperty("--hero-accent");
+    cabecalho.style.removeProperty("--hero-cta");
+    if (curriculo) { curriculo.hidden = true; curriculo.innerHTML = ""; }
+    cabecalho.className = "drive-course-header";
+    cabecalho.innerHTML = '<span class="eyebrow">' + driveEscapar(meta ? meta.tipo : "Curso") + '</span>' +
+        '<h2>' + driveEscapar(meta ? meta.nome : curso.name) + '</h2>' +
+        '<p>' + driveEscapar(meta ? meta.detalhe : "Materiais organizados neste curso") + '</p>';
+}
+function driveRenderizarDestaques() {
+    const container = document.getElementById("drive-featured");
+    if (!container) return;
+    const mostrar = respDriveState.stack.length === 1 && respDriveState.loaded && !respDriveState.search && respDriveState.filter === "all";
+    if (!mostrar) {
+        container.hidden = true;
+        container.innerHTML = "";
+        return;
+    }
+    const disponiveis = RESP_CURSOS_DESTAQUE.filter(function (curso) {
+        return respDriveState.files.some(function (arquivo) { return driveArquivoId(arquivo) === curso.id; });
+    });
+    if (!disponiveis.length) {
+        container.hidden = true;
+        container.innerHTML = "";
+        return;
+    }
+    container.hidden = false;
+    container.innerHTML = '<div class="drive-featured-head"><span class="eyebrow">Destaques</span><h2>Cursos em destaque</h2></div>' +
+        '<div class="drive-featured-grid">' + disponiveis.map(function (curso) {
+            return '<button type="button" class="drive-featured-card" data-drive-featured-id="' + driveEscapar(curso.id) + '" data-drive-featured-name="' + driveEscapar(curso.nome) + '" style="--featured-accent:' + driveEscapar(curso.acento) + ';--featured-cta:' + driveEscapar(curso.destaque) + '">' +
+                '<img class="drive-featured-cover" src="' + driveEscapar(curso.capa) + '" alt="" loading="lazy">' +
+                '<span class="drive-featured-copy">' +
+                '<span class="drive-featured-brand">' + driveEscapar(curso.brand) + ' <em>' + driveEscapar(curso.brandTag) + '</em></span>' +
+                '<strong>' + driveEscapar(curso.nome) + '</strong>' +
+                '<span class="drive-featured-detail">' + driveEscapar(curso.detalhe) + '</span>' +
+                '<span class="drive-featured-cta">Explorar curso <span aria-hidden="true">→</span></span>' +
+                '</span></button>';
+        }).join("") + '</div>';
+}
 function driveRenderizarArquivos() {
     const grid = document.getElementById("drive-grid");
     const contador = document.getElementById("drive-count");
     const carregarMais = document.getElementById("drive-load-more");
     if (!grid) return;
+    driveRenderizarDestaques();
+    const naRaiz = respDriveState.stack.length === 1;
+    const cursoAtualId = respDriveState.stack.length > 1 ? respDriveState.stack[1].id : "";
+    const especialAtual = driveCursoEspecial(cursoAtualId);
+    const eMedcurso = !!(especialAtual && especialAtual.apostila);
+    grid.classList.toggle("is-course-list", naRaiz);
+    grid.classList.toggle("is-medcurso-list", !!especialAtual);
     const termo = respDriveState.search.toLocaleLowerCase("pt-BR");
     const filtrados = respDriveState.files.filter(function (arquivo) {
         const tipo = driveTipo(arquivo);
         const correspondeTipo = respDriveState.filter === "all" || tipo === respDriveState.filter;
-        const correspondeTexto = !termo || String(arquivo.name || "").toLocaleLowerCase("pt-BR").includes(termo);
+        const textoBusca = (String(arquivo.name || "") + " " + driveNomeExibicao(arquivo)).toLocaleLowerCase("pt-BR");
+        const correspondeTexto = !termo || textoBusca.includes(termo);
         return correspondeTipo && correspondeTexto;
+    }).sort(function (a, b) {
+        if (!naRaiz) {
+            const pastaA = driveTipo(a) === "folder";
+            const pastaB = driveTipo(b) === "folder";
+            if (pastaA !== pastaB) return pastaA ? -1 : 1;
+            if (eMedcurso) {
+                const apostilaA = driveTipo(a) === "html";
+                const apostilaB = driveTipo(b) === "html";
+                if (apostilaA !== apostilaB) return apostilaA ? -1 : 1;
+            }
+            return driveNomeExibicao(a).localeCompare(driveNomeExibicao(b), "pt-BR");
+        }
+        const ordemA = (driveMeta(a) && driveMeta(a).ordem) ?? 999;
+        const ordemB = (driveMeta(b) && driveMeta(b).ordem) ?? 999;
+        return ordemA - ordemB || driveNomeExibicao(a).localeCompare(driveNomeExibicao(b), "pt-BR");
     });
     if (contador) contador.textContent = filtrados.length.toLocaleString("pt-BR") +
         (filtrados.length === 1 ? " item" : " itens") +
         (respDriveState.search ? " nesta busca" : "");
     if (!filtrados.length) {
-        grid.innerHTML = '<div class="resp-drive-empty"><span class="resp-drive-empty-icon">⌕</span><strong>Nenhum material encontrado</strong><p>Tente outro termo ou escolha um filtro diferente.</p></div>';
+        grid.innerHTML = '<div class="resp-drive-empty"><span class="resp-drive-empty-icon"><img src="/static/icons/icon-search.svg" alt=""></span><strong>Nenhum material encontrado</strong><p>Tente outro termo ou escolha um filtro diferente.</p></div>';
     } else {
         grid.innerHTML = filtrados.map(function (arquivo) {
             const tipo = driveTipo(arquivo);
             const pasta = tipo === "folder";
-            const rotulos = { folder: "Pasta", pdf: "PDF", image: "Imagem", video: "Vídeo", other: "Arquivo" };
-            const icones = { folder: "▰", pdf: "PDF", image: "▧", video: "▶", other: "▤" };
+            const meta = driveMeta(arquivo);
+            const isApostila = eMedcurso && tipo === "html";
+            const nome = isApostila ? "Apostila" : driveNomeExibicao(arquivo);
+            const rotulos = { folder: "Pasta", pdf: "PDF", image: "Imagem", video: "Vídeo", html: "Apostila HTML", txt: "Texto", doc: "Documento", other: "Arquivo" };
+            const icones = {
+                folder: '<img src="/static/icons/icon-folder.svg" alt="">',
+                pdf: '<img src="/static/icons/icon-pdf.svg" alt="">',
+                image: '<img src="/static/icons/icon-image.svg" alt="">',
+                video: '<img src="/static/icons/icon-video.svg" alt="">',
+                html: '<img src="/static/icons/icon-file.svg" alt="">',
+                txt: '<img src="/static/icons/icon-file.svg" alt="">',
+                doc: '<img src="/static/icons/icon-file.svg" alt="">',
+                other: '<img src="/static/icons/icon-file.svg" alt="">'
+            };
             const tamanho = driveTamanho(arquivo.size);
             const data = arquivo.modifiedTime ? new Date(arquivo.modifiedTime).toLocaleDateString("pt-BR") : "";
+            const unidadeEspecial = especialAtual ? (especialAtual.apostila ? "especialidade" : "tema") : "";
             let miniatura = '<span class="resp-drive-file-icon resp-drive-icon-' + tipo + '">' + icones[tipo] + '</span>';
             if (tipo === "image" && arquivo.thumbnailLink) {
                 miniatura = '<img class="resp-drive-thumbnail" src="' + driveEscapar(arquivo.thumbnailLink) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">';
             }
-            return '<button type="button" class="resp-drive-file-card" data-drive-action="' + (pasta ? "folder" : "preview") +
-                '" data-drive-id="' + driveEscapar(arquivo.id) + '" data-drive-name="' + driveEscapar(arquivo.name) +
-                '" data-drive-type="' + tipo + '" aria-label="' + (pasta ? "Abrir pasta " : "Visualizar ") + driveEscapar(arquivo.name) + '">' +
+            const subtitulo = isApostila ? "Leitura interativa · texto selecionável" : tipo === "txt" ? "Leitura de texto no navegador" : tipo === "doc" ? "Pré-visualização do documento" : naRaiz && meta ? meta.detalhe : especialAtual && pasta ? "Aulas e materiais deste " + unidadeEspecial : [tamanho, data].filter(Boolean).join(" · ");
+            return '<button type="button" class="resp-drive-file-card' + (naRaiz ? ' resp-drive-course-card' : '') + (isApostila ? ' resp-drive-apostila-card' : '') + '" data-drive-action="' + (pasta ? "folder" : "preview") +
+                '" data-drive-id="' + driveEscapar(pasta ? driveArquivoId(arquivo) : arquivo.id) + '" data-drive-name="' + driveEscapar(nome) +
+                '" data-drive-type="' + tipo + '" aria-label="' + (pasta ? "Abrir " : isApostila ? "Abrir apostila " : "Visualizar ") + driveEscapar(nome) + '">' +
                 '<span class="resp-drive-file-preview">' + miniatura + '</span>' +
-                '<span class="resp-drive-file-copy"><span class="resp-drive-file-type">' + rotulos[tipo] + '</span>' +
-                '<strong title="' + driveEscapar(arquivo.name) + '">' + driveEscapar(arquivo.name) + '</strong>' +
-                '<span class="resp-drive-file-meta">' + [tamanho, data].filter(Boolean).map(driveEscapar).join(" · ") + '</span></span>' +
-                '<span class="resp-drive-file-arrow" aria-hidden="true">' + (pasta ? "›" : "↗") + '</span></button>';
+                '<span class="resp-drive-file-copy"><span class="resp-drive-file-type">' + driveEscapar(naRaiz && meta ? meta.tipo : especialAtual && pasta ? (especialAtual.apostila ? "Especialidade" : "Tema") : rotulos[tipo]) + '</span>' +
+                (isApostila ? '<span class="drive-apostila-badge">LEITURA INTERATIVA</span>' : '') +
+                '<strong title="' + driveEscapar(nome) + '">' + driveEscapar(nome) + '</strong>' +
+                '<span class="resp-drive-file-meta">' + driveEscapar(subtitulo) + '</span></span>' +
+                '<span class="resp-drive-file-arrow" aria-hidden="true"><img src="/static/icons/icon-' + (pasta ? "chevron-right" : "external-link") + '.svg" alt=""></span></button>';
         }).join("");
     }
     if (carregarMais) carregarMais.hidden = !respDriveState.pageToken;
@@ -1073,8 +2799,11 @@ async function carregarAcervoDrive(opcoes) {
     const pasta = respDriveState.stack[respDriveState.stack.length - 1];
     const grid = document.getElementById("drive-grid");
     respDriveState.loading = true;
+    driveRenderizarDestaques();
     const botaoAtualizar = document.getElementById("drive-refresh");
-    if (botaoAtualizar) botaoAtualizar.disabled = true;
+    const botaoMaisCarregar = document.getElementById("drive-load-more");
+    if (botaoAtualizar) { botaoAtualizar.disabled = true; botaoAtualizar.classList.add("is-loading"); }
+    if (botaoMaisCarregar && opts.append) { botaoMaisCarregar.disabled = true; botaoMaisCarregar.classList.add("is-loading"); }
     driveAtualizarStatus("Conectando ao acervo…", "loading");
     if (!opts.append && grid) grid.innerHTML = '<div class="resp-drive-empty resp-drive-empty-loading"><span class="resp-drive-loader"></span><strong>Carregando materiais</strong><p>Estamos buscando os arquivos desta pasta.</p></div>';
     try {
@@ -1088,19 +2817,21 @@ async function carregarAcervoDrive(opcoes) {
         respDriveState.pageToken = dados.nextPageToken || "";
         respDriveState.loaded = true;
         driveRenderizarBreadcrumbs();
+        driveRenderizarCabecalhoCurso();
         driveRenderizarArquivos();
         const totalPastas = respDriveState.files.filter(function (item) { return driveTipo(item) === "folder"; }).length;
         const totalMidias = respDriveState.files.length - totalPastas;
         driveAtualizarStatus(totalPastas + " pastas · " + totalMidias + " arquivos nesta pasta", "");
     } catch (erro) {
-        if (grid) grid.innerHTML = '<div class="resp-drive-empty resp-drive-empty-error"><span class="resp-drive-empty-icon">!</span><strong>Não foi possível carregar o acervo</strong><p>' +
+        if (grid) grid.innerHTML = '<div class="resp-drive-empty resp-drive-empty-error"><span class="resp-drive-empty-icon"><img src="/static/icons/icon-refresh.svg" alt=""></span><strong>Não foi possível carregar o acervo</strong><p>' +
             driveEscapar(erro.message || "Verifique sua conexão e tente novamente.") + '</p><small>Se for a primeira configuração, o administrador precisa definir a chave de API do Google Drive no servidor.</small></div>';
         driveAtualizarStatus("Acervo indisponível", "error");
         const count = document.getElementById("drive-count");
         if (count) count.textContent = "Não foi possível carregar";
     } finally {
         respDriveState.loading = false;
-        if (botaoAtualizar) botaoAtualizar.disabled = false;
+        if (botaoAtualizar) { botaoAtualizar.disabled = false; botaoAtualizar.classList.remove("is-loading"); }
+        if (botaoMaisCarregar) { botaoMaisCarregar.disabled = false; botaoMaisCarregar.classList.remove("is-loading"); }
     }
 }
 function abrirPastaAcervoDrive(id, nome) {
@@ -1157,12 +2888,20 @@ async function copiarLinkAcervoDrive() {
 }
 function fecharVisualizadorDrive() {
     const modal = document.getElementById("drive-viewer");
+    const card = document.getElementById("drive-viewer-card");
     const conteudo = document.getElementById("drive-viewer-content");
+    if (document.fullscreenElement && card && document.fullscreenElement === card) {
+        document.exitFullscreen().catch(function () {});
+    }
     if (modal) {
         modal.hidden = true;
         modal.setAttribute("aria-hidden", "true");
+        modal.classList.remove("drive-viewer-apostila");
     }
-    if (conteudo) conteudo.innerHTML = "";
+    if (conteudo) {
+        conteudo.innerHTML = "";
+        conteudo.dataset.viewerId = "";
+    }
     document.body.classList.remove("resp-drive-viewer-open");
 }
 function abrirVisualizadorDrive(id, nome, tipo) {
@@ -1172,11 +2911,55 @@ function abrirVisualizadorDrive(id, nome, tipo) {
     const titulo = document.getElementById("drive-viewer-title");
     const conteudo = document.getElementById("drive-viewer-content");
     const abrirOriginal = document.getElementById("drive-viewer-original");
+    const botaoTelaCheia = document.getElementById("drive-viewer-fullscreen");
     if (!modal || !conteudo) return;
     if (titulo) titulo.textContent = nome || arquivo.name;
-    if (abrirOriginal) abrirOriginal.href = RESP_ACERVO_DRIVE_URL;
-    if (tipo === "other") {
-        conteudo.innerHTML = '<div class="resp-drive-empty"><span class="resp-drive-empty-icon">▤</span><strong>Pré-visualização não disponível</strong><p>Este formato não está entre os tipos compatíveis com o visualizador. O arquivo original permanece intacto no Google Drive.</p></div>';
+    if (abrirOriginal) {
+        const idOriginal = encodeURIComponent(driveArquivoId(arquivo));
+        const resourceKey = driveResourceKey(arquivo);
+        abrirOriginal.href = "https://drive.google.com/open?id=" + idOriginal +
+            (resourceKey ? "&resourcekey=" + encodeURIComponent(resourceKey) : "");
+    }
+    const visualizacaoExpandida = tipo === "html" || tipo === "txt" || tipo === "doc";
+    modal.classList.toggle("drive-viewer-apostila", visualizacaoExpandida);
+    if (botaoTelaCheia) {
+        botaoTelaCheia.hidden = !visualizacaoExpandida;
+        botaoTelaCheia.textContent = "Tela cheia";
+    }
+    conteudo.dataset.viewerId = String(id);
+    if (tipo === "html") {
+        conteudo.innerHTML = '<iframe class="resp-drive-media-frame drive-apostila-frame" src="' + driveEscapar(driveUrlApostila(arquivo)) +
+            '" title="' + driveEscapar(nome || "Apostila") + '" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>';
+        const frameApostila = conteudo.querySelector(".drive-apostila-frame");
+        if (frameApostila) frameApostila.addEventListener("load", function () {
+            try {
+                const estiloSelecao = frameApostila.contentDocument.createElement("style");
+                estiloSelecao.textContent = "html, body, body * { user-select: text !important; -webkit-user-select: text !important; }";
+                frameApostila.contentDocument.head.appendChild(estiloSelecao);
+            } catch (erro) {}
+        });
+    } else if (tipo === "txt") {
+        conteudo.innerHTML = '<div class="resp-drive-empty resp-drive-empty-loading"><span class="resp-drive-loader"></span><strong>Carregando texto</strong><p>Buscando o arquivo no Google Drive…</p></div>';
+        fetch(driveUrlTexto(arquivo))
+            .then(function (resposta) {
+                if (!resposta.ok) throw new Error("Não foi possível abrir este arquivo de texto.");
+                return resposta.text();
+            })
+            .then(function (texto) {
+                if (conteudo.dataset.viewerId !== String(id)) return;
+                conteudo.innerHTML = '<pre class="resp-drive-text-viewer"></pre>';
+                conteudo.querySelector(".resp-drive-text-viewer").textContent = texto || "(Arquivo vazio)";
+            })
+            .catch(function (erro) {
+                if (conteudo.dataset.viewerId !== String(id)) return;
+                conteudo.innerHTML = '<div class="resp-drive-empty"><span class="resp-drive-empty-icon"><img src="/static/icons/icon-file.svg" alt=""></span><strong>Não foi possível exibir o texto</strong><p>' +
+                    driveEscapar(erro.message || "Tente novamente em instantes.") + '</p></div>';
+            });
+    } else if (tipo === "doc") {
+        conteudo.innerHTML = '<iframe class="resp-drive-media-frame drive-doc-frame" src="' + driveEscapar(driveUrlVisualizacao(arquivo, tipo)) +
+            '" title="' + driveEscapar(nome || arquivo.name) + '" loading="eager" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
+    } else if (tipo === "other") {
+        conteudo.innerHTML = '<div class="resp-drive-empty"><span class="resp-drive-empty-icon"><img src="/static/icons/icon-file.svg" alt=""></span><strong>Pré-visualização não disponível</strong><p>Este formato não está entre os tipos compatíveis com o visualizador. O arquivo original permanece intacto no Google Drive.</p></div>';
     } else if (tipo === "image") {
         conteudo.innerHTML = '<div class="resp-drive-image-stage"><img src="' + driveEscapar(driveUrlVisualizacao(arquivo, tipo)) + '" alt="' + driveEscapar(nome || arquivo.name) + '" referrerpolicy="no-referrer"><p>Se a imagem não aparecer, confirme se o arquivo permite visualização pública.</p></div>';
     } else {
@@ -1201,6 +2984,11 @@ function inicializarBibliotecaDrive() {
             abrirVisualizadorDrive(botao.dataset.driveId, botao.dataset.driveName, botao.dataset.driveType);
         }
     });
+    const destaques = document.getElementById("drive-featured");
+    if (destaques) destaques.addEventListener("click", function (evento) {
+        const botao = evento.target.closest("[data-drive-featured-id]");
+        if (botao) abrirPastaAcervoDrive(botao.dataset.driveFeaturedId, botao.dataset.driveFeaturedName);
+    });
     const breadcrumbs = document.getElementById("drive-breadcrumbs");
     if (breadcrumbs) breadcrumbs.addEventListener("click", function (evento) {
         const botao = evento.target.closest("[data-drive-crumb]");
@@ -1219,6 +3007,19 @@ function inicializarBibliotecaDrive() {
     const botaoMais = document.getElementById("drive-load-more");
     if (botaoMais) botaoMais.addEventListener("click", function () { carregarAcervoDrive({ append: true }); });
     const modal = document.getElementById("drive-viewer");
+    const cardVisualizador = document.getElementById("drive-viewer-card");
+    const botaoTelaCheia = document.getElementById("drive-viewer-fullscreen");
+    if (botaoTelaCheia && cardVisualizador) botaoTelaCheia.addEventListener("click", async function () {
+        try {
+            if (document.fullscreenElement === cardVisualizador) await document.exitFullscreen();
+            else await cardVisualizador.requestFullscreen();
+        } catch (erro) {
+            mostrarToast("Não foi possível abrir a tela cheia neste navegador.", { titulo: "Apostila" });
+        }
+    });
+    document.addEventListener("fullscreenchange", function () {
+        if (botaoTelaCheia) botaoTelaCheia.textContent = document.fullscreenElement === cardVisualizador ? "Sair da tela cheia" : "Tela cheia";
+    });
     if (modal) {
         modal.addEventListener("click", function (evento) {
             if (evento.target === modal || evento.target.closest("[data-drive-close]")) fecharVisualizadorDrive();
@@ -1384,7 +3185,7 @@ function renderizarArvoreTemas() {
                     subs.forEach(subassunto => {
                         if (termo && !materia.toLocaleLowerCase('pt-BR').includes(termo) && !assunto.toLocaleLowerCase('pt-BR').includes(termo) && !subassunto.toLocaleLowerCase('pt-BR').includes(termo)) return;
                         totalVisiveis++;
-                        html += '<div class="question-tree-row question-tree-level-2"><label class="question-option-label"><input type="checkbox" data-theme-kind="subassunto" data-filter-value="' + textoSeguro(subassunto) + '"' + (subsSel.has(subassunto)?' checked':'') + '><span class="question-option-name">' + textoSeguro(subassunto) + '</span></label><span class="question-option-count">' + respFormatoNumero(subsObj[subassunto]) + '</span></div>';
+                        html += '<div class="question-tree-row question-tree-level-2" data-theme-row-materia="' + textoSeguro(materia) + '" data-theme-row-assunto="' + textoSeguro(assunto) + '"><label class="question-option-label"><input type="checkbox" data-theme-kind="subassunto" data-filter-value="' + textoSeguro(subassunto) + '"' + (subsSel.has(subassunto)?' checked':'') + '><span class="question-option-name">' + textoSeguro(subassunto) + '</span></label><span class="question-option-count">' + respFormatoNumero(subsObj[subassunto]) + '</span></div>';
                     });
                 }
             });
@@ -1442,9 +3243,10 @@ function respAtualizarInterfaceFiltros() {
     atualizarResumoFiltros();
 }
 
-function respAgendarContagemFiltros() {
+function respAgendarContagemFiltros(atraso = 250) {
     if (window.respQuestionCountTimer) clearTimeout(window.respQuestionCountTimer);
-    window.respQuestionCountTimer = setTimeout(atualizarContagemFiltros,350);
+    if (!atraso) { atualizarContagemFiltros(); return; }
+    window.respQuestionCountTimer = setTimeout(atualizarContagemFiltros, atraso);
 }
 
 async function atualizarContagemFiltros() {
@@ -1454,6 +3256,7 @@ async function atualizarContagemFiltros() {
         const payload = montarPayloadFiltroCompleto(1);
         payload.pagina = 1;
         payload.limite = 1;
+        payload.somente_total = true;
         const response = await fetch('/api/questoes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
         const data = await response.json();
         if (sequencia !== window.respQuestionCountSequence) return;
@@ -1466,31 +3269,55 @@ async function atualizarContagemFiltros() {
     }
 }
 
+function respSetOpcaoFiltro(id, valor, selecionada) {
+    const select = document.getElementById(id);
+    if (!select) return;
+    const option = Array.from(select.options).find(item => item.value === valor);
+    if (option) option.selected = Boolean(selecionada);
+}
+
+function respLimparDescendentesTema(materia, assunto) {
+    const registro = (categoriasDB || {})[materia];
+    if (!registro) return;
+    Object.entries(registro.assuntos || {}).forEach(([nomeAssunto, info]) => {
+        if (assunto && nomeAssunto !== assunto) return;
+        respSetOpcaoFiltro('f-ass', nomeAssunto, false);
+        Object.keys((info || {}).subs || {}).forEach(nomeSubassunto => {
+            respSetOpcaoFiltro('f-sub', nomeSubassunto, false);
+        });
+    });
+}
+
 function bindQuestionFilterInterface() {
     const left = document.getElementById('question-filter-left');
     if (left && left.dataset.filterEventsBound !== 'true') {
         left.dataset.filterEventsBound = 'true';
-        left.addEventListener('change',event => {
+        left.addEventListener('change', event => {
             const input = event.target;
             if (input.matches('[data-theme-kind]')) {
                 const kind = input.dataset.themeKind;
-                const map = {materia:'f-mat',assunto:'f-ass',subassunto:'f-sub'};
-                const select = document.getElementById(map[kind]);
-                if (select) {
-                    const option = Array.from(select.options).find(item=>item.value===input.dataset.filterValue);
-                    if (option) option.selected = input.checked;
-                }
-
-                // Ao interagir com uma especialidade/assunto, abrir suas subopções imediatamente.
+                const value = input.dataset.filterValue;
                 const row = input.closest('[data-theme-row-materia]');
                 const materia = row ? row.dataset.themeRowMateria : '';
+                const assunto = row ? row.dataset.themeRowAssunto || '' : '';
+
+                respSetOpcaoFiltro(kind === 'materia' ? 'f-mat' : kind === 'assunto' ? 'f-ass' : 'f-sub', value, input.checked);
                 if (kind === 'materia') {
-                    respExpandedMaterias.add(input.dataset.filterValue);
+                    respExpandedMaterias.add(value);
+                    if (!input.checked) respLimparDescendentesTema(value, '');
                 } else if (kind === 'assunto' && materia) {
                     respExpandedMaterias.add(materia);
-                    respExpandedAssuntos.add(materia + '::' + input.dataset.filterValue);
+                    respExpandedAssuntos.add(materia + '::' + value);
+                    if (input.checked) respSetOpcaoFiltro('f-mat', materia, true);
+                    else respLimparDescendentesTema(materia, value);
+                } else if (kind === 'subassunto' && materia && assunto && input.checked) {
+                    // Selecionar o nível mais específico mantém o caminho inteiro
+                    // ativo, para o resumo e a consulta refletirem a hierarquia.
+                    respSetOpcaoFiltro('f-mat', materia, true);
+                    respSetOpcaoFiltro('f-ass', assunto, true);
+                    respExpandedMaterias.add(materia);
+                    respExpandedAssuntos.add(materia + '::' + assunto);
                 }
-
                 respAtualizarInterfaceFiltros();
                 respAgendarContagemFiltros();
                 return;
@@ -1498,7 +3325,7 @@ function bindQuestionFilterInterface() {
             if (input.matches('[data-filter-source]')) {
                 const select = document.getElementById(input.dataset.filterSource);
                 if (select) {
-                    const option = Array.from(select.options).find(item=>item.value===input.dataset.filterValue);
+                    const option = Array.from(select.options).find(item => item.value === input.dataset.filterValue);
                     if (option) option.selected = input.checked;
                 }
                 respAtualizarInterfaceFiltros();
@@ -1509,7 +3336,7 @@ function bindQuestionFilterInterface() {
                 const select = document.getElementById(input.dataset.advancedSelect);
                 const group = input.dataset.advancedGroup;
                 if (input.checked) {
-                    document.querySelectorAll('[data-advanced-group="' + group + '"]').forEach(other=>{if(other!==input){other.checked=false;if(other.parentElement)other.parentElement.classList.remove('is-on');}});
+                    document.querySelectorAll('[data-advanced-group="' + group + '"]').forEach(other => { if (other !== input) { other.checked = false; if (other.parentElement) other.parentElement.classList.remove('is-on'); } });
                     if (select) select.value = input.dataset.advancedValue;
                 } else if (select && select.value === input.dataset.advancedValue) {
                     select.value = '';
@@ -1524,7 +3351,7 @@ function bindQuestionFilterInterface() {
                 respAgendarContagemFiltros();
             }
         });
-        left.addEventListener('click',event => {
+        left.addEventListener('click', event => {
             const expandeMateria = event.target.closest('[data-expand-materia]');
             if (expandeMateria) {
                 const key = expandeMateria.dataset.expandMateria;
@@ -1548,7 +3375,7 @@ function bindQuestionFilterInterface() {
                 respAgendarContagemFiltros();
             }
         });
-        left.addEventListener('input',event => {
+        left.addEventListener('input', event => {
             const search = event.target.closest('[data-filter-search]');
             if (!search) return;
             const campo = search.dataset.filterSearch;
@@ -1560,25 +3387,25 @@ function bindQuestionFilterInterface() {
     document.querySelectorAll('[data-filter-tab]').forEach(button => {
         if (button.dataset.tabEventsBound === 'true') return;
         button.dataset.tabEventsBound = 'true';
-        button.addEventListener('click',() => {
+        button.addEventListener('click', () => {
             const target = button.dataset.filterTab;
             document.querySelectorAll('[data-filter-tab]').forEach(item => {
                 const active = item === button;
-                item.classList.toggle('is-active',active);
-                item.setAttribute('aria-selected',String(active));
+                item.classList.toggle('is-active', active);
+                item.setAttribute('aria-selected', String(active));
             });
             document.querySelectorAll('[data-filter-group]').forEach(group => {
                 const active = group.dataset.filterGroup === target;
                 group.hidden = !active;
-                group.classList.toggle('is-active',active);
+                group.classList.toggle('is-active', active);
             });
         });
     });
 
-    document.querySelectorAll('.question-filter-source').forEach(select => {
+    document.querySelectorAll('.question-filter-source select').forEach(select => {
         if (select.dataset.sourceEventsBound === 'true') return;
         select.dataset.sourceEventsBound = 'true';
-        select.addEventListener('change',() => {
+        select.addEventListener('change', () => {
             respAtualizarInterfaceFiltros();
             respAgendarContagemFiltros();
         });
@@ -1587,30 +3414,44 @@ function bindQuestionFilterInterface() {
     const busca = document.getElementById('f-busca');
     if (busca && busca.dataset.questionSearchBound !== 'true') {
         busca.dataset.questionSearchBound = 'true';
-        busca.addEventListener('input',() => {
+        busca.addEventListener('input', () => {
             atualizarResumoFiltros();
             respAgendarContagemFiltros();
         });
+        busca.addEventListener('keydown', event => {
+            if (event.key === 'Enter') {
+                // Enter apenas confirma a busca no próprio filtro; nunca inicia o quiz.
+                event.preventDefault();
+                respAgendarContagemFiltros();
+            }
+        });
+    }
+
+    const limite = document.getElementById('limite-pagina');
+    if (limite && limite.dataset.limitBound !== 'true') {
+        limite.dataset.limitBound = 'true';
+        // A quantidade só é usada quando o usuário clica em "Aplicar filtro e fazer questões".
+        limite.addEventListener('change', () => respAgendarContagemFiltros());
     }
 
     const chips = document.getElementById('question-filter-summary-chips');
     if (chips && chips.dataset.chipsBound !== 'true') {
         chips.dataset.chipsBound = 'true';
-        chips.addEventListener('click',event => {
+        chips.addEventListener('click', event => {
             const chip = event.target.closest('[data-chip-id]');
-            if (chip) removerFiltroQuestao(chip.dataset.chipId,chip.dataset.chipValue);
+            if (chip) removerFiltroQuestao(chip.dataset.chipId, chip.dataset.chipValue);
         });
     }
 
     const edit = document.getElementById('question-summary-edit');
     if (edit && edit.dataset.editBound !== 'true') {
         edit.dataset.editBound = 'true';
-        edit.addEventListener('click',() => {
+        edit.addEventListener('click', () => {
             const summary = document.querySelector('.question-filter-summary');
             const active = edit.getAttribute('aria-pressed') !== 'true';
-            edit.setAttribute('aria-pressed',String(active));
-            edit.classList.toggle('is-active',active);
-            if (summary) summary.classList.toggle('is-editing',active);
+            edit.setAttribute('aria-pressed', String(active));
+            edit.classList.toggle('is-active', active);
+            if (summary) summary.classList.toggle('is-editing', active);
         });
     }
 
@@ -1661,7 +3502,7 @@ function atualizarResumoFiltros() {
     });
 
     box.innerHTML = chips.length ? chips.map(chip => (
-        '<button type="button" class="question-filter-chip" data-chip-id="' + textoSeguro(chip.id) + '" data-chip-value="' + textoSeguro(chip.value) + '"><span>' + textoSeguro(chip.text) + '</span><b aria-hidden="true">×</b></button>'
+        '<button type="button" class="question-filter-chip" data-chip-id="' + textoSeguro(chip.id) + '" data-chip-value="' + textoSeguro(chip.value) + '"><span>' + textoSeguro(chip.text) + '</span><img src="/static/icons/icon-close.svg" alt=""></button>'
     )).join('') : '<span class="question-summary-empty">Nenhum critério adicional selecionado. Você pode explorar o banco inteiro.</span>';
     const emptyNote = document.querySelector('.question-summary-footnote');
     if (emptyNote) emptyNote.style.opacity = chips.length ? '1' : '.62';
@@ -1679,8 +3520,9 @@ function removerFiltroQuestao(id,value) {
         const search = document.getElementById('f-busca');
         if (search) search.value = '';
     }
+    // Ações de edição do filtro permanecem na página de filtros (não iniciam o quiz).
     respAtualizarInterfaceFiltros();
-    aplicarFiltros(1);
+    respAgendarContagemFiltros();
 }
 
 function redefinirFiltrosQuestao() {
@@ -1689,14 +3531,15 @@ function redefinirFiltrosQuestao() {
         if(select)Array.from(select.options).forEach(option=>option.selected=false);
     });
     ['f-solucao-texto','f-video','f-vigencia'].forEach(id=>{const select=document.getElementById(id);if(select)select.value='';});
-    const status=document.getElementById('f-status');if(status)status.value='todas';
+    const status=document.getElementById('f-status');if(status)status.value='ineditas';
     const busca=document.getElementById('f-busca');if(busca)busca.value='';
     document.querySelectorAll('input[name="f-tipo"]').forEach(input=>input.checked=false);
     document.querySelectorAll('[data-filter-search]').forEach(input=>input.value='');
     respExpandedMaterias.clear();
     respExpandedAssuntos.clear();
+    // Limpar filtros apenas atualiza a tela de filtros; não abre o modo de resolução.
     respAtualizarInterfaceFiltros();
-    aplicarFiltros(1);
+    respAgendarContagemFiltros();
 }
 
 function respTemFiltrosAtivos(payload) {
@@ -1711,27 +3554,39 @@ function respTemFiltrosAtivos(payload) {
     );
 }
 
+// Ação primária do botão "Aplicar filtro e fazer questões".
+// Somente esta função deve abrir o modo de resolução; edições de filtro
+// (chips, limpar, Enter na busca, quantidade por sessão) ficam na tela de filtros.
 async function aplicarFiltros(pagina = 1) {
+    const btn = document.querySelector('#question-filter-panel .btn-bloqueio');
+    if (btn && btn.disabled) return;
     paginaAtual = pagina;
     const limite = parseInt(valorSelecionado('limite-pagina') || '20',10);
     const payload = montarPayloadFiltroCompleto(limite);
     payload.pagina = paginaAtual;
+    // A resolução vem junto com as questões da sessão, sem pedido extra.
+    payload.incluir_comentario = true;
     const aviso = document.getElementById('aviso-aleatorio');
     if (aviso) aviso.classList.toggle('hidden',respTemFiltrosAtivos(payload));
 
     if (pagina === 1 && respTemFiltrosAtivos(payload)) registrarHistoricoFiltro(payload);
+    definirCarregandoBotao(btn, true, 'Buscando questões…');
     try {
         const response = await fetch('/api/questoes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
         const data = await response.json();
         if (!response.ok || data.erro_interno) throw new Error(data.erro_interno || 'Não foi possível carregar as questões.');
-        renderizarQuestoesUI(data.questoes || [],false);
-        renderizarPaginacaoUI(Number(data.total||0),limite);
-        const count = document.getElementById('questoes-count');
-        if (count) count.textContent = respFormatoNumero(data.total || 0);
+        window.ultimasQuestoesFiltradas = data.questoes || [];
+        if (!window.ultimasQuestoesFiltradas.length) {
+            mostrarToast('Nenhuma questão encontrada com estes filtros.', { titulo: 'Banco de questões' });
+            return;
+        }
         atualizarResumoFiltros();
+        iniciarFazerQuestoes();
         // Mantém a posição atual da página após carregar o resultado da busca.
     } catch (error) {
         mostrarToast(error.message || 'Erro ao aplicar os filtros.',{titulo:'Banco de questões'});
+    } finally {
+        definirCarregandoBotao(btn, false, 'Aplicar filtro e fazer questões');
     }
 }
 
@@ -1774,7 +3629,8 @@ function registrarHistoricoFiltro(config) {
         metadados:item.config?.metadados||{},filtrosAvancados:item.config?.filtrosAvancados||{}
     })}));
     if (older[0] && older[0].signature===signature) return;
-    historicoUsuario=[{rotulo:resumo.titulo,config:config},...historicoUsuario.filter(item=>{
+    const configLimpa = respLimparFiltroSnapshot(config);
+    historicoUsuario=[{rotulo:resumo.titulo,config:configLimpa},...historicoUsuario.filter(item=>{
         const oldSignature=JSON.stringify({
             materia:item.config?.materia||[],assunto:item.config?.assunto||[],subassunto:item.config?.subassunto||[],
             palavraChave:item.config?.palavraChave||'',statusProgresso:item.config?.statusProgresso||'todas',
@@ -1807,144 +3663,186 @@ function aplicarHistorico(index) {
         if(select)select.value=adv[key]||'';
     });
     document.querySelectorAll('input[name="f-tipo"]').forEach(input=>input.checked=(adv.tipos||[]).includes(input.value));
+    // Reaplica o filtro apenas nos controles da página; o quiz só abre no botão principal.
     respAtualizarInterfaceFiltros();
-    fetch('/api/questoes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(config)}).then(async response=>{
-        const data=await response.json();
-        if(!response.ok || data.erro_interno)throw new Error(data.erro_interno||'Falha ao reaplicar o filtro.');
-        renderizarQuestoesUI(data.questoes||[],false);
-        renderizarPaginacaoUI(Number(data.total||0),Number(config.limite||20));
-        const count=document.getElementById('questoes-count');if(count)count.textContent=respFormatoNumero(data.total||0);
-        respAgendarContagemFiltros();
-    }).catch(error=>mostrarToast(error.message||'Não foi possível recuperar o filtro.'));
+    respAgendarContagemFiltros();
 }
 
 // ==========================================
-// COLEÇÕES (unifica listas, simulados, cadernos, favoritos)
+// COLEÇÕES (tudo como cadernos)
 // ==========================================
-
 let colecoesAtivas = [];
-let colecaoTipoAtivo = 'todas';
+let colecaoAbertaId = null;
+let respColecaoAberturaSeq = 0;
+const respColecaoQuestoesCache = new Map();
+
+function colecoesTodas() {
+    const cadernos = cadernosUsuario.map(x => Object.assign({}, x, { tipo: 'caderno', data: x.data || '' }));
+    const listas = listasUsuario.filter(x => x && x.tipo !== 'pasta').map(x => Object.assign({}, x, { tipo: 'caderno', data: x.data || '' }));
+    const simulados = simuladosUsuario.map(x => Object.assign({}, x, { tipo: 'caderno', data: x.data || '' }));
+    return cadernos.concat(listas, simulados);
+}
 
 function carregarColecoes() {
-    const container = document.getElementById('colecoes-container');
-    if (!container) return;
-
-    // Combine all collection types
-    colecoesAtivas = [
-        ...listasUsuario.map(x => ({...x, tipo: 'lista'})),
-        ...simuladosUsuario.map(x => ({...x, tipo: 'simulado'})),
-        ...cadernosUsuario.map(x => ({...x, tipo: 'caderno'})),
-        ...favoritosUsuario.map(x => ({...x, tipo: 'favorito'}))
-    ];
-
-    filtrarColecoes(colecaoTipoAtivo);
+    if (!document.getElementById('colecoes-browse')) return;
+    colecoesAtivas = colecoesTodas();
+    renderizarColecoes();
 }
 
-function filtrarColecoes(tipo) {
-    colecaoTipoAtivo = tipo;
-    const container = document.getElementById('colecoes-container');
-    if (!container) return;
+function renderizarColecoes() {
+    const body = document.getElementById('colecoes-table-body');
+    if (!body) return;
+    const mob = document.getElementById('colecoes-mobile-cards');
+    const termo = (document.getElementById('busca-colecoes')?.value || '').trim().toLocaleLowerCase('pt-BR');
+    const ordem = document.getElementById('ordenar-colecoes')?.value || 'recentes';
+    colecoesAtivas = colecoesTodas();
+    let itens = colecoesAtivas.slice();
+    if (termo) itens = itens.filter(x => String(x.nome || '').toLocaleLowerCase('pt-BR').includes(termo));
 
-    const filtradas = tipo === 'todas' 
-        ? colecoesAtivas 
-        : colecoesAtivas.filter(x => x.tipo === tipo);
+    if (ordem === 'nome') itens.sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
+    else if (ordem === 'antigas') itens.sort((a, b) => Number(a.criadaEm || 0) - Number(b.criadaEm || 0));
+    else itens.sort((a, b) => Number(b.criadaEm || 0) - Number(a.criadaEm || 0));
 
-    if (filtradas.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state">
-                <div class="empty-state-icon">📚</div>
-                <p>Nenhuma ${tipo === 'todas' ? 'coleção' : tipo} encontrada.</p>
-                <p style="font-size: 13px; color: var(--text-secondary); margin-top: 8px;">
-                    Crie uma lista ou simulado a partir dos filtros de questões.
-                </p>
-            </div>
-        `;
+    const totalQ = itens.reduce((n, x) => n + respIdsColecao(x).length, 0);
+    const setText = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setText('colecoes-total', itens.length);
+    setText('colecoes-questoes-total', totalQ);
+    document.getElementById('colecoes-vazio')?.classList.toggle('hidden', itens.length > 0);
+    document.getElementById('colecoes-lista')?.classList.toggle('hidden', itens.length === 0);
+
+    body.innerHTML = itens.map(x => {
+        const id = textoSeguro(x.id);
+        const qs = respIdsColecao(x);
+        const done = qs.filter(qid => progressoUsuario[qid] && progressoUsuario[qid].escolhida && progressoUsuario[qid].escolhida !== '-').length;
+        const correct = qs.filter(qid => progressoUsuario[qid] && progressoUsuario[qid].acertou).length;
+        return `<tr>
+            <td><button type="button" class="collection-name" data-colecao-open="${id}"><strong>${textoSeguro(x.nome)}</strong></button></td>
+            <td><span class="collection-type">Caderno</span></td>
+            <td>${textoSeguro(x.data || '—')}</td>
+            <td>${qs.length}</td>
+            <td>${done}</td>
+            <td>${correct}</td>
+            <td>${Math.max(0, done - correct)}</td>
+            <td><div class="row"><button type="button" class="btn btn-sm" data-colecao-open="${id}">Abrir</button><button type="button" class="btn btn-sm btn-danger" data-colecao-delete="${id}">Excluir</button></div></td>
+        </tr>`;
+    }).join('');
+
+    if (mob) {
+        mob.innerHTML = itens.map(x => {
+            const id = textoSeguro(x.id);
+            const qs = respIdsColecao(x);
+            const done = qs.filter(qid => progressoUsuario[qid]).length;
+            return `<article class="mobile-card">
+                <h3>${textoSeguro(x.nome)}</h3>
+                <p>Caderno${x.data ? ' · ' + textoSeguro(x.data) : ''} · ${qs.length} questões · ${done} respondidas</p>
+                <div class="row"><button type="button" class="btn btn-sm" data-colecao-open="${id}">Abrir</button><button type="button" class="btn btn-sm btn-danger" data-colecao-delete="${id}">Excluir</button></div>
+            </article>`;
+        }).join('');
+    }
+}
+
+async function abrirColecao(id) {
+    const item = colecoesTodas().find(x => String(x.id) === String(id));
+    if (!item) return;
+    const browse = document.getElementById('colecoes-browse');
+    const ativa = document.getElementById('colecao-ativa');
+    if (!browse || !ativa) return;
+    colecaoAbertaId = String(id);
+    const seq = ++respColecaoAberturaSeq;
+    browse.classList.add('hidden');
+    ativa.classList.remove('hidden');
+    const titulo = document.getElementById('colecao-titulo');
+    if (titulo) titulo.textContent = item.nome || 'Caderno';
+    const detalhes = document.getElementById('colecao-detalhes');
+    const ids = respIdsColecao(item).slice(0, 60);
+    if (detalhes) {
+        detalhes.textContent = ids.length + ' questões' + (item.data ? ' · criada em ' + item.data : '');
+    }
+    const container = document.getElementById('questoes-container');
+    const chaveCache = String(item.id);
+    const emCache = respColecaoQuestoesCache.get(chaveCache);
+    if (emCache) {
+        const questoes = emCache.slice(0, 60);
+        renderizarQuestoesUI(questoes);
+        iniciarFazerQuestoes(questoes, 'colecao');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
     }
-
-    container.innerHTML = filtradas.map(item => {
-        const qs = item.questoes || [];
-        const done = qs.filter(q => progressoUsuario[String(q.id)]).length;
-        const correct = qs.filter(q => progressoUsuario[String(q.id)]?.acertou).length;
-        
-        const icones = {
-            lista: '📄',
-            simulado: '⏱️',
-            caderno: '📓',
-            favorito: '⭐'
-        };
-        
-        const labels = {
-            lista: 'Lista',
-            simulado: 'Simulado',
-            caderno: 'Caderno',
-            favorito: 'Favorito'
-        };
-
-        return `
-            <div class="card" style="margin-bottom: 12px;">
-                <div style="display: flex; justify-content: space-between; align-items: start; gap: 12px;">
-                    <div style="flex: 1;">
-                        <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
-                            <span style="font-size: 20px;">${icones[item.tipo]}</span>
-                            <h3 style="margin: 0; font-size: 16px;">${textoSeguro(item.nome)}</h3>
-                            <span class="badge" style="font-size: 11px;">${labels[item.tipo]}</span>
-                        </div>
-                        <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 8px;">
-                            ${qs.length} questões · Criado em ${item.data || '—'}
-                        </p>
-                        ${qs.length > 0 ? `
-                            <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">
-                                ${done} respondidas · ${correct} acertos
-                            </p>
-                        ` : ''}
-                    </div>
-                    <div style="display: flex; gap: 6px;">
-                        ${item.tipo !== 'favorito' ? `
-                            <button type="button" class="btn" onclick="abrirColecao('${item.id}', '${item.tipo}')" style="font-size: 12px; padding: 4px 10px;">
-                                Abrir
-                            </button>
-                        ` : ''}
-                        <button type="button" class="btn" onclick="excluirColecao('${item.id}', '${item.tipo}')" style="font-size: 12px; padding: 4px 10px; color: var(--color-red);">
-                            Excluir
-                        </button>
-                    </div>
-                </div>
-            </div>
-        `;
-    }).join('');
+    if (!ids.length) {
+        renderizarQuestoesUI([]);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+    }
+    if (container) {
+        container.innerHTML = '<div class="empty-state"><strong>Carregando questões…</strong><p>Buscando enunciados e resoluções deste caderno.</p></div>';
+    }
+    try {
+        const response = await fetch('/api/questoes/por-ids', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ ids: ids })
+        });
+        const data = await response.json();
+        if (!response.ok || data.erro_interno) throw new Error(data.erro_interno || 'Não foi possível carregar as questões do caderno.');
+        if (seq !== respColecaoAberturaSeq || String(colecaoAbertaId) !== String(id)) return;
+        const questoes = Array.isArray(data.questoes) ? data.questoes.slice(0, 60) : [];
+        respColecaoQuestoesCache.set(chaveCache, questoes);
+        renderizarQuestoesUI(questoes);
+        if (detalhes) detalhes.textContent = questoes.length + ' questões' + (item.data ? ' · criada em ' + item.data : '');
+        if (questoes.length) iniciarFazerQuestoes(questoes, 'colecao');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error) {
+        if (seq !== respColecaoAberturaSeq || String(colecaoAbertaId) !== String(id)) return;
+        if (container) {
+            container.innerHTML = '<div class="empty-state"><strong>Não foi possível carregar o caderno</strong><p>' + textoSeguro(error.message || 'Tente novamente em instantes.') + '</p></div>';
+        }
+    }
 }
 
-function abrirColecao(id, tipo) {
-    const item = colecoesAtivas.find(x => x.id === id && x.tipo === tipo);
+function fecharColecaoSalva() {
+    respColecaoAberturaSeq += 1;
+    colecaoAbertaId = null;
+    document.getElementById('colecao-ativa')?.classList.add('hidden');
+    document.getElementById('colecoes-browse')?.classList.remove('hidden');
+    const c = document.getElementById('questoes-container');
+    if (c) c.innerHTML = '';
+    renderizarColecoes();
+}
+
+async function excluirColecao(id) {
+    const item = colecoesTodas().find(x => String(x.id) === String(id));
     if (!item) return;
-    
-    // For now, redirect to questoes with the collection loaded
-    // TODO: Implement dedicated collection viewer
-    if (tipo === 'favorito') {
-        window.location.href = '/favoritos';
-    } else {
-        window.location.href = '/listas';
-    }
+    if (!confirm('Excluir "' + (item.nome || '') + '"? O histórico de respostas será preservado.')) return;
+    const carregou = await respGarantirColecoesCarregadas();
+    if (!carregou) { mostrarToast('Não foi possível sincronizar os cadernos antes de excluir.', { titulo: 'Cadernos' }); return; }
+    const tamCadernos = cadernosUsuario.length;
+    const tamListas = listasUsuario.length;
+    const tamSimulados = simuladosUsuario.length;
+    cadernosUsuario = cadernosUsuario.filter(x => String(x.id) !== String(id));
+    listasUsuario = listasUsuario.filter(x => String(x.id) !== String(id));
+    simuladosUsuario = simuladosUsuario.filter(x => String(x.id) !== String(id));
+    respColecaoQuestoesCache.delete(String(id));
+    if (cadernosUsuario.length !== tamCadernos) syncDB('cadernos', cadernosUsuario);
+    if (listasUsuario.length !== tamListas) syncDB('listas', listasUsuario);
+    if (simuladosUsuario.length !== tamSimulados) syncDB('simulados', simuladosUsuario);
+    if (String(colecaoAbertaId) === String(id)) fecharColecaoSalva();
+    else renderizarColecoes();
+    mostrarToast('Caderno excluído.', { titulo: 'Cadernos' });
 }
 
-function excluirColecao(id, tipo) {
-    if (!confirm('Excluir esta coleção? O histórico de respostas será preservado.')) return;
-    
-    if (tipo === 'lista') {
-        listasUsuario = listasUsuario.filter(x => String(x.id) !== String(id));
-        syncDB('listas', listasUsuario);
-    } else if (tipo === 'simulado') {
-        simuladosUsuario = simuladosUsuario.filter(x => String(x.id) !== String(id));
-        syncDB('simulados', simuladosUsuario);
-    } else if (tipo === 'caderno') {
-        cadernosUsuario = cadernosUsuario.filter(x => String(x.id) !== String(id));
-        syncDB('cadernos', cadernosUsuario);
-    } else if (tipo === 'favorito') {
-        favoritosUsuario = favoritosUsuario.filter(x => String(x.id) !== String(id));
-        syncDB('favoritos', favoritosUsuario);
+function inicializarColecoes() {
+    const busca = document.getElementById('busca-colecoes');
+    if (busca) busca.addEventListener('input', renderizarColecoes);
+    const ordem = document.getElementById('ordenar-colecoes');
+    if (ordem) ordem.addEventListener('change', renderizarColecoes);
+    const browse = document.getElementById('colecoes-browse');
+    if (browse) {
+        browse.addEventListener('click', ev => {
+            const abrir = ev.target.closest('[data-colecao-open]');
+            if (abrir) { abrirColecao(abrir.dataset.colecaoOpen); return; }
+            const excluir = ev.target.closest('[data-colecao-delete]');
+            if (excluir) { excluirColecao(excluir.dataset.colecaoDelete); return; }
+        });
     }
-    
-    carregarColecoes();
-    mostrarToast('Coleção excluída.');
+    renderizarColecoes();
 }

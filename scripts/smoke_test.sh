@@ -51,14 +51,37 @@ postar_arquivo() {
   [ "$codigo" = "$esperado" ] || falhar "$caminho retornou HTTP $codigo (esperado $esperado)"
 }
 
-for pagina in / /dashboard /questoes /cadernos /perfil /listas /materiais \
-  /estudos /cursos /desempenho /ranking /favoritos /ajuda; do
+for pagina in / /dashboard /questoes /colecoes /desempenho /materiais /perfil /admin /styleguide; do
   baixar "$pagina" "pagina.html"
 done
-baixar /static/theme.css "theme.css"
+for antiga in /catalogo /cadernos /listas /favoritos /estudos /cursos /ranking /ajuda; do
+  baixar "$antiga" "redirecionamento.html" 302
+done
+baixar /static/notion-theme.css "notion-theme.css"
 baixar /static/app.js "app.js"
-baixar /catalogo "catalogo.html" 302
-ok "páginas e arquivos estáticos"
+baixar /static/favicon.png "favicon.png"
+baixar /static/icons/icon-scissors.svg "icon-scissors.svg"
+ok "páginas, redirecionamentos e arquivos estáticos"
+
+baixar /pagina-que-nao-existe "404.html" 404
+grep -q "Página não encontrada" "$TMP_DIR/404.html" ||
+  falhar "página 404 sem conteúdo HTML esperado"
+grep -q "notion-theme.css" "$TMP_DIR/404.html" ||
+  falhar "página 404 sem o tema visual"
+baixar /404 "404-pagina.html"
+baixar /500 "500.html"
+grep -q "Erro interno" "$TMP_DIR/500.html" ||
+  falhar "página 500 sem conteúdo HTML esperado"
+python3 - "$TMP_DIR/favicon.png" <<'PY'
+import struct
+import sys
+dados = open(sys.argv[1], "rb").read(24)
+assert dados[:8] == b"\x89PNG\r\n\x1a\n", "favicon não é PNG"
+largura, altura = struct.unpack(">II", dados[16:24])
+assert largura == altura and largura >= 512, (largura, altura)
+print(f"   favicon: {largura}x{altura}")
+PY
+ok "página 404 HTML e favicon quadrado"
 
 baixar /googlec8591617c3b4cf75.html "google.html"
 cmp -s "$TMP_DIR/google.html" "googlec8591617c3b4cf75.html" ||
@@ -169,6 +192,79 @@ PY
 baixar /api/questao-resolucao/999999999 "resolucao_inexistente.json" 404
 ok "resolução de questão"
 
+postar /api/questoes "questoes_total.json" '{"pagina":1,"limite":1,"somente_total":true}'
+python3 - "$TMP_DIR/questoes_total.json" <<'PY'
+import json
+import sys
+
+dados = json.load(open(sys.argv[1], encoding="utf-8"))
+assert dados["total"] > 10000, dados
+assert dados["questoes"] == [], dados
+PY
+postar /api/questoes "questoes_ids.json" '{"pagina":1,"limite":5,"somente_ids":true}'
+python3 - "$TMP_DIR/questoes_ids.json" <<'PY'
+import json
+import sys
+
+dados = json.load(open(sys.argv[1], encoding="utf-8"))
+assert dados["total"] > 10000, dados
+assert len(dados["ids"]) == 5 and all(isinstance(x, str) for x in dados["ids"]), dados
+PY
+postar /api/questoes "questoes_com_resolucao.json" '{"pagina":1,"limite":5,"incluir_comentario":true}'
+python3 - "$TMP_DIR/questoes_com_resolucao.json" <<'PY'
+import json
+import sys
+
+dados = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(dados["questoes"]) == 5, dados
+assert all("comentario" in q for q in dados["questoes"]), dados
+PY
+postar /api/questoes "questoes_com_resolucao_60.json" '{"pagina":1,"limite":60,"incluir_comentario":true}'
+python3 - "$TMP_DIR/questoes_com_resolucao_60.json" <<'PY'
+import json
+import sys
+
+dados = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(dados["questoes"]) == 60, len(dados["questoes"])
+assert all("comentario" in q for q in dados["questoes"]), "comentario ausente em lote >50"
+PY
+postar /api/questoes/por-ids "questoes_por_ids.json" '{"ids":["100553","134676"]}'
+python3 - "$TMP_DIR/questoes_por_ids.json" <<'PY'
+import json
+import sys
+
+dados = json.load(open(sys.argv[1], encoding="utf-8"))
+assert [q["id"] for q in dados["questoes"]] == ["100553", "134676"], dados
+assert all("comentario" in q for q in dados["questoes"]), dados
+PY
+baixar /api/questoes/100553 "questao_100553.json"
+python3 - "$TMP_DIR/questao_100553.json" <<'PY'
+import json
+import sys
+
+dados = json.load(open(sys.argv[1], encoding="utf-8"))
+assert dados["id"] == "100553" and "comentario" in dados, dados
+PY
+baixar /api/questoes/999999999 "questao_inexistente.json" 404
+ok "endpoints rápidos de contagem, IDs e questões com resolução"
+
+baixar /api/sync/davi?escopo=leve "sync_leve.json"
+python3 - "$TMP_DIR/sync_leve.json" <<'PY'
+import json
+import sys
+
+dados = json.load(open(sys.argv[1], encoding="utf-8"))
+assert isinstance(dados, dict), type(dados)
+for pesado in ("cadernos", "listas", "simulados"):
+    assert pesado not in dados, f"sync leve trouxe {pesado}"
+if isinstance(dados.get("favoritos"), list):
+    assert all(set(x.keys()) <= {"id"} for x in dados["favoritos"] if isinstance(x, dict)), dados["favoritos"]
+if isinstance(dados.get("historico"), list):
+    for h in dados["historico"]:
+        cfg = (h or {}).get("config") or {}
+        assert "feitas_ids" not in cfg and "erradas_ids" not in cfg, cfg
+print(f"   sync leve bytes: {len(json.dumps(dados, ensure_ascii=False).encode())}")
+PY
 baixar /api/sync/davi "sync.json"
 python3 - "$TMP_DIR/sync.json" <<'PY'
 import json
@@ -176,8 +272,16 @@ import sys
 
 dados = json.load(open(sys.argv[1], encoding="utf-8"))
 assert isinstance(dados, dict), type(dados)
+for k in ("cadernos", "listas", "simulados"):
+    for item in dados.get(k) or []:
+        qs = item.get("questoes") or []
+        assert all(isinstance(q, str) for q in qs), (k, item.get("id"), qs[:2])
+        filtro = item.get("filtro") or {}
+        if isinstance(filtro, dict):
+            assert "feitas_ids" not in filtro and "erradas_ids" not in filtro, (k, item.get("id"))
+print(f"   sync compacto bytes: {len(json.dumps(dados, ensure_ascii=False).encode())}")
 PY
-ok "sincronização do usuário"
+ok "sincronização leve e compacta do usuário"
 
 postar /api/login "login_invalido.json" '{"username":"usuario-inexistente","password":"x"}' 401
 postar /api/admin/config "config_nao_admin.json" '{"username":"x","ocultar_incompletas":false}' 403

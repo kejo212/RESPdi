@@ -3,96 +3,98 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RESPdi - Autenticação</title>
+    <title>RESPdi — Entrar</title>
     <link rel="icon" type="image/png" href="/static/favicon.png">
-    <link rel="stylesheet" href="/static/notion-theme.css?v=1">
+    <link rel="stylesheet" href="/static/notion-theme.css?v=20261229-23">
 </head>
-<body style="display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 24px;">
-
-    <div class="card" style="max-width: 400px; width: 100%;">
-        <!-- Logo -->
-        <div style="text-align: center; margin-bottom: 32px;">
-            <img src="/static/favicon.png" alt="RESPdi" style="width: 64px; height: 64px; margin: 0 auto 16px;">
-            <h1 style="font-size: 28px; margin: 0 0 8px;">RESPdi</h1>
-            <p style="font-size: 14px; color: var(--text-secondary); margin: 0;">Plataforma de estudos para médicos</p>
+<body class="login-page">
+    <main class="login-card">
+        <div class="login-brand">
+            <img src="/static/favicon.png" alt="">
+            <h1>RESPdi</h1>
+            <p>Plataforma de estudos para médicos</p>
         </div>
 
-        <!-- Formulário de Login -->
-        <div id="form-login">
-            <h2 style="font-size: 20px; margin-bottom: 24px; text-align: center;">Entrar</h2>
-            
-            <div style="margin-bottom: 16px;">
-                <label for="username" style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px;">Usuário</label>
-                <input type="text" id="username" placeholder="Seu usuário" autocomplete="username">
-            </div>
-            
-            <div style="margin-bottom: 24px;">
-                <label for="password" style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px;">Senha</label>
-                <input type="password" id="password" placeholder="Sua senha" autocomplete="current-password">
-            </div>
-            
-            <button onclick="fazerLogin()" class="btn btn-primary" style="width: 100%; margin-bottom: 16px;">
-                Entrar
-            </button>
-            
-            <p style="text-align: center; font-size: 13px; color: var(--text-secondary);">
-                Ainda não tem conta? 
-                <button onclick="alternarTela('form-cadastro-1')" style="background: none; border: none; color: var(--color-blue); cursor: pointer; text-decoration: underline; font-size: 13px;">
-                    Cadastre-se
-                </button>
+        <section id="form-login">
+            <form onsubmit="fazerLogin(); return false;" novalidate>
+                <fieldset>
+                    <legend class="sr-only">Entrar na conta</legend>
+                    <h2>Entrar</h2>
+                    <p id="login-erro" class="form-error" role="alert" aria-live="assertive"></p>
+                    <div class="field">
+                        <label for="username">Usuário</label>
+                        <input type="text" id="username" placeholder="Seu usuário" autocomplete="username" required aria-required="true">
+                        <p class="field-error" id="username-erro"></p>
+                    </div>
+                    <div class="field">
+                        <label for="password">Senha</label>
+                        <input type="password" id="password" placeholder="Sua senha" autocomplete="current-password" required aria-required="true">
+                        <p class="field-error" id="password-erro"></p>
+                    </div>
+                    <button type="submit" id="btn-login" class="btn btn-primary">Entrar</button>
+                </fieldset>
+            </form>
+            <p class="login-footer">
+                Ainda não tem conta?
+                <button type="button" class="link-btn" onclick="alternarTela('form-cadastro-1')">Cadastre-se</button>
             </p>
-        </div>
+        </section>
 
-        <!-- Formulário de Cadastro (Etapa 1) -->
-        <div id="form-cadastro-1" class="hidden">
-            <h2 style="font-size: 20px; margin-bottom: 8px; text-align: center;">Criar Conta</h2>
-            <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 24px; text-align: center;">Etapa 1 de 2</p>
-            
-            <div style="margin-bottom: 16px;">
-                <label for="new-user" style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px;">Escolha um usuário</label>
-                <input type="text" id="new-user" placeholder="Nome de usuário" autocomplete="username">
-            </div>
-            
-            <div style="margin-bottom: 24px;">
-                <label for="new-pass" style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px;">Crie uma senha</label>
-                <input type="password" id="new-pass" placeholder="Senha" autocomplete="new-password">
-            </div>
-            
-            <button onclick="alternarTela('form-cadastro-2')" class="btn btn-primary" style="width: 100%; margin-bottom: 12px;">
-                Próximo passo
-            </button>
-            
-            <button onclick="alternarTela('form-login')" class="btn" style="width: 100%;">
-                Voltar ao login
-            </button>
-        </div>
+        <section id="form-cadastro-1" class="hidden">
+            <form onsubmit="avancarCadastro(); return false;" novalidate>
+                <fieldset>
+                    <legend class="sr-only">Criar conta — etapa 1 de 2</legend>
+                    <h2>Criar conta</h2>
+                    <p class="login-step">Etapa 1 de 2</p>
+                    <div class="field">
+                        <label for="new-user">Escolha um usuário</label>
+                        <input type="text" id="new-user" placeholder="Nome de usuário" autocomplete="username" required aria-required="true">
+                        <p class="field-error" id="new-user-erro"></p>
+                    </div>
+                    <div class="field">
+                        <label for="new-pass">Crie uma senha</label>
+                        <input type="password" id="new-pass" placeholder="Senha" autocomplete="new-password" required aria-required="true">
+                        <p class="field-error" id="new-pass-erro"></p>
+                    </div>
+                    <button type="submit" id="btn-cadastro-passo1" class="btn btn-primary">Próximo passo</button>
+                </fieldset>
+            </form>
+            <p class="login-footer">
+                <button type="button" class="link-btn" onclick="alternarTela('form-login')">Voltar ao login</button>
+            </p>
+        </section>
 
-        <!-- Formulário de Cadastro (Etapa 2) -->
-        <div id="form-cadastro-2" class="hidden">
-            <h2 style="font-size: 20px; margin-bottom: 8px; text-align: center;">Sobre Você</h2>
-            <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 24px; text-align: center;">Etapa 2 de 2</p>
-            
-            <div style="margin-bottom: 24px;">
-                <label style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 12px;">Código de acesso (opcional)</label>
-                <input type="password" id="codigo-cadastro" inputmode="numeric" pattern="[0-9]*" maxlength="20" placeholder="Digite o código numérico" autocomplete="one-time-code">
-                <p style="font-size: 12px; color: var(--text-secondary); margin-top: 6px;">Com o código válido, sua conta é aprovada automaticamente.</p>
-            </div>
-            
-            <button onclick="enviarCadastro()" class="btn btn-primary" style="width: 100%; margin-bottom: 12px;">
-                Enviar solicitação
-            </button>
-            
-            <button onclick="alternarTela('form-cadastro-1')" class="btn" style="width: 100%;">
-                Voltar
-            </button>
-        </div>
-    </div>
+        <section id="form-cadastro-2" class="hidden">
+            <form onsubmit="enviarCadastro(); return false;" novalidate>
+                <fieldset>
+                    <legend class="sr-only">Sobre você — etapa 2 de 2</legend>
+                    <h2>Sobre você</h2>
+                    <p class="login-step">Etapa 2 de 2</p>
+                    <p id="cadastro-erro" class="form-error" role="alert" aria-live="assertive"></p>
+                    <fieldset class="field">
+                        <legend class="field-label">Vínculo <span class="field-optional">(opcional)</span></legend>
+                        <div class="check-list">
+                            <label><input type="checkbox" class="tag-check" value="PET UFRN"> Faço parte do PET UFRN</label>
+                            <label><input type="checkbox" class="tag-check" value="IFMSA Brasil"> Faço parte da IFMSA Brasil</label>
+                            <label><input type="checkbox" class="tag-check" value="PET Clima"> Faço parte do PET Clima</label>
+                            <label><input type="checkbox" class="tag-check" value="Não sou PF"> Não sou da PF</label>
+                        </div>
+                    </fieldset>
+                    <div class="field">
+                        <label for="codigo-cadastro">Código de acesso <span class="field-optional">(opcional)</span></label>
+                        <input type="password" id="codigo-cadastro" inputmode="numeric" pattern="[0-9]*" maxlength="20" placeholder="Digite o código numérico" autocomplete="one-time-code">
+                        <p class="field-error" id="codigo-cadastro-erro"></p>
+                        <p class="field-help">Com o código válido, sua conta é aprovada automaticamente.</p>
+                    </div>
+                    <button type="submit" id="btn-enviar-cadastro" class="btn btn-primary">Enviar solicitação</button>
+                </fieldset>
+            </form>
+            <p class="login-footer">
+                <button type="button" class="link-btn" onclick="alternarTela('form-cadastro-1')">Voltar</button>
+            </p>
+        </section>
+    </main>
 
-    <script src="/static/app.js?v=3"></script>
-    <script>
-        document.getElementById('password').addEventListener('keypress', function(e) {
-            if (e.key === 'Enter') fazerLogin();
-        });
-    </script>
+    <script src="/static/app.js?v=20261229-23"></script>
 </body>
 </html>

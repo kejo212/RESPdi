@@ -1,119 +1,45 @@
-<nav class="sidebar" aria-label="Navegação principal">
-<a href="/dashboard" class="sidebar-link {% if request.path == '/dashboard' %}active{% endif %}" title="Início">
-    <span>📊</span>
-    <span>Início</span>
-</a>
-<a href="/questoes" class="sidebar-link {% if request.path == '/questoes' %}active{% endif %}" title="Questões">
-    <span>📝</span>
-    <span>Questões</span>
-</a>
-<a href="/colecoes" class="sidebar-link {% if request.path == '/colecoes' %}active{% endif %}" title="Coleções">
-    <span>📚</span>
-    <span>Coleções</span>
-</a>
-<a href="/materiais" class="sidebar-link {% if request.path == '/materiais' %}active{% endif %}" title="Materiais">
-    <span>📁</span>
-    <span>Materiais</span>
-</a>
-<a href="/desempenho" class="sidebar-link {% if request.path == '/desempenho' %}active{% endif %}" title="Desempenho">
-    <span>📈</span>
-    <span>Desempenho</span>
-</a>
-<a href="/perfil" class="sidebar-link {% if request.path == '/perfil' %}active{% endif %}" title="Perfil">
-    <span>👤</span>
-    <span>Perfil</span>
-</a>
-</nav>
-<div class="resp-mobile-more-backdrop" id="resp-mobile-more-backdrop" hidden></div>
-<section class="resp-mobile-more-panel" id="resp-mobile-more-panel" role="dialog" aria-modal="true" aria-labelledby="resp-mobile-more-title" hidden>
-  <header class="resp-mobile-more-heading">
-    <div><span class="resp-mobile-more-eyebrow">NAVEGAÇÃO</span><h2 id="resp-mobile-more-title">Outras áreas</h2><p>Acesse as demais funções do RESPdi.</p></div>
-    <button type="button" class="resp-mobile-more-close" id="resp-mobile-more-close" aria-label="Fechar menu">×</button>
-  </header>
-  <nav class="resp-mobile-more-links" id="resp-mobile-more-links" aria-label="Outras funções do site"></nav>
-</section>
-<header class="resp-topbar"><div class="resp-topbar-heading"><span class="resp-topbar-eyebrow">RESPdi · Área do estudante</span><strong class="resp-topbar-title">{% if request.path == '/questoes' %}Sistema de questões{% elif request.path == '/listas' %}Listas e simulados{% elif request.path == '/cadernos' %}Meus cadernos{% elif request.path == '/materiais' %}Biblioteca de materiais{% elif request.path == '/perfil' %}Meu perfil{% elif request.path == '/estudos' %}Estudos em andamento{% elif request.path == '/cursos' %}Todos os cursos{% elif request.path == '/desempenho' %}Meu desempenho{% elif request.path == '/ranking' %}Ranking{% elif request.path == '/favoritos' %}Meus favoritos{% elif request.path == '/ajuda' %}Ajuda e suporte{% else %}Mesa de estudo{% endif %}</strong></div><div class="resp-topbar-right"><button type="button" class="resp-topbar-action" onclick="executarAcaoModulo('favoritos')" aria-label="Abrir favoritos">☆</button><button type="button" class="resp-topbar-action" onclick="mostrarNotificacoes()" aria-label="Ver notificações">♧</button><a href="/perfil" class="resp-user" style="text-decoration:none" aria-label="Abrir perfil"><span id="topbar-username" class="resp-user-name">Estudante</span><span id="topbar-avatar" class="resp-avatar">E</span></a></div></header>
-<script>
-(function () {
-  const sidebar = document.querySelector('.resp-sidebar');
-  const nav = sidebar && sidebar.querySelector('.resp-nav');
-  const trigger = document.getElementById('resp-mobile-more-trigger');
-  const panel = document.getElementById('resp-mobile-more-panel');
-  const backdrop = document.getElementById('resp-mobile-more-backdrop');
-  const linksHost = document.getElementById('resp-mobile-more-links');
-  const closeButton = document.getElementById('resp-mobile-more-close');
-  if (!nav || !trigger || !panel || !backdrop || !linksHost) return;
+<aside class="sidebar" aria-label="Navegação principal">
+  <a href="/dashboard" class="sidebar-brand" title="RESPdi">
+    <img src="/static/favicon.png" alt="">
+    <span class="sidebar-brand-word">RESPdi</span>
+  </a>
 
-  nav.querySelectorAll('a.resp-nav-link').forEach(function (link) {
-    const href = link.getAttribute('href');
-    if (href === '/dashboard' || href === '/questoes') return;
-    const copy = link.cloneNode(true);
-    copy.classList.add('resp-mobile-more-link');
-    copy.removeAttribute('id');
-    copy.querySelectorAll('[id]').forEach(function (element) { element.removeAttribute('id'); });
-    linksHost.appendChild(copy);
-  });
+  <nav class="sidebar-nav" aria-label="Áreas do site">
+    <a href="/dashboard" class="sidebar-link {% if request.path == '/dashboard' %}active{% endif %}">
+      <img class="icon" src="/static/icons/icon-dashboard.svg" alt="">
+      <span>Início</span>
+    </a>
+    <a href="/questoes" class="sidebar-link {% if request.path == '/questoes' %}active{% endif %}">
+      <img class="icon" src="/static/icons/icon-search.svg" alt="">
+      <span>Questões</span>
+    </a>
+    <a href="/colecoes" class="sidebar-link {% if request.path == '/colecoes' %}active{% endif %}">
+      <img class="icon" src="/static/icons/icon-notebook.svg" alt="">
+      <span>Coleções</span>
+    </a>
+    <a href="/materiais" class="sidebar-link {% if request.path == '/materiais' %}active{% endif %}">
+      <img class="icon" src="/static/icons/icon-folder.svg" alt="">
+      <span>Materiais</span>
+    </a>
+    <a href="/desempenho" class="sidebar-link {% if request.path == '/desempenho' %}active{% endif %}">
+      <img class="icon" src="/static/icons/icon-chart.svg" alt="">
+      <span>Desempenho</span>
+    </a>
+    <a href="/perfil" class="sidebar-link {% if request.path == '/perfil' %}active{% endif %}">
+      <img class="icon" src="/static/icons/icon-user.svg" alt="">
+      <span>Perfil</span>
+    </a>
+    <a id="sidebar-admin-link" href="/admin" class="sidebar-link hidden {% if request.path == '/admin' %}active{% endif %}">
+      <img class="icon" src="/static/icons/icon-shield.svg" alt="">
+      <span>Administração</span>
+    </a>
+  </nav>
 
-  if (linksHost.querySelector('.resp-mobile-more-link.is-active')) {
-    trigger.classList.add('has-active-page');
-    trigger.setAttribute('aria-label', 'Outros; a página atual está neste menu');
-  }
-
-  function isMobile() { return window.matchMedia('(max-width: 767px)').matches; }
-  function closeMenu() {
-    panel.hidden = true;
-    backdrop.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
-    document.body.classList.remove('resp-mobile-menu-open');
-  }
-  function openMenu() {
-    if (!isMobile()) return;
-    panel.hidden = false;
-    backdrop.hidden = false;
-    trigger.setAttribute('aria-expanded', 'true');
-    document.body.classList.add('resp-mobile-menu-open');
-    const activeLink = linksHost.querySelector('.resp-mobile-more-link.is-active');
-    (activeLink || closeButton).focus({ preventScroll: true });
-  }
-  trigger.addEventListener('click', function () {
-    if (panel.hidden) openMenu(); else closeMenu();
-  });
-  closeButton.addEventListener('click', closeMenu);
-  backdrop.addEventListener('click', closeMenu);
-  document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape' && !panel.hidden) {
-      closeMenu();
-      trigger.focus({ preventScroll: true });
-    }
-  });
-  window.addEventListener('resize', function () { if (!isMobile()) closeMenu(); });
-  linksHost.addEventListener('click', function (event) {
-    if (event.target.closest('a')) closeMenu();
-  });
-
-  // Na página de questões, compacta a navegação inferior quando o usuário rola para baixo.
-  if (document.body.classList.contains('page-questions')) {
-    let lastQuestionsScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
-    function atualizarNavegacaoCompacta() {
-      if (!isMobile()) {
-        document.body.classList.remove('resp-nav-compact');
-        lastQuestionsScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
-        return;
-      }
-      const currentY = Math.max(0, window.scrollY || window.pageYOffset || 0);
-      const deltaY = currentY - lastQuestionsScrollY;
-      if (currentY <= 24) {
-        document.body.classList.remove('resp-nav-compact');
-      } else if (deltaY > 3) {
-        document.body.classList.add('resp-nav-compact');
-      } else if (deltaY < -3) {
-        document.body.classList.remove('resp-nav-compact');
-      }
-      lastQuestionsScrollY = currentY;
-    }
-    window.addEventListener('scroll', atualizarNavegacaoCompacta, { passive: true });
-    window.addEventListener('resize', atualizarNavegacaoCompacta);
-    atualizarNavegacaoCompacta();
-  }
-})();
-</script>
+  <div class="sidebar-footer">
+    <a href="/perfil" class="sidebar-user" aria-label="Abrir perfil">
+      <span id="sidebar-avatar" class="sidebar-avatar">U</span>
+      <span id="sidebar-username" class="sidebar-username">Estudante</span>
+    </a>
+    <a href="/styleguide" class="sidebar-styleguide-link">Guia de estilo</a>
+  </div>
+</aside>

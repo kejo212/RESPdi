@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RESPdi — Guia de estilo</title>
+    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <link rel="stylesheet" href="/static/notion-theme.css?v=20261229-23">
+</head>
+<body class="sg-body">
+    <header class="sg-topbar">
+        <a class="sg-brand" href="/">
+            <img src="/static/favicon.png" alt="">
+            <span>RESPdi <small>Guia de estilo</small></span>
+        </a>
+        <nav class="sg-topnav" aria-label="Seções do guia">
+            <a href="#cores">Cores</a>
+            <a href="#tipografia">Tipografia</a>
+            <a href="#grid">Grid</a>
+            <a href="#componentes">Componentes</a>
+            <a href="#estados">Estados</a>
+            <a href="#icones">Ícones</a>
+            <a href="#formularios">Formulários</a>
+            <a href="#paginas-erro">Erros</a>
+        </nav>
+    </header>
+
+    <main class="sg-main">
+        <header class="page-header">
+            <p class="eyebrow">Documentação viva</p>
+            <h1>Guia de estilo do RESPdi</h1>
+            <p class="page-subtitle">Tema claro inspirado no Notion, sem modo escuro automático. Todos os exemplos abaixo usam o mesmo CSS do site (<code>/static/notion-theme.css</code>).</p>
+            <p class="sg-meta">Atualizado em 29/12/2026 · Tokens em <code>:root</code> · Página pública, não exige login.</p>
+        </header>
+
+        <section id="cores" class="sg-section">
+            <h2>Cores</h2>
+            <p>Base neutra quente com acentos pontuais. O tema é sempre claro, independentemente do sistema operacional.</p>
+            <div class="sg-swatches">
+                <div class="sg-swatch"><span class="sg-chip" style="background:#FFFFFF"></span><strong>--bg-primary</strong><code>#FFFFFF</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#F7F6F3"></span><strong>--bg-secondary</strong><code>#F7F6F3</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#F1F0EE"></span><strong>--bg-hover</strong><code>#F1F0EE</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#2C2C2B"></span><strong>--text-primary</strong><code>#2C2C2B</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#7D7A75"></span><strong>--text-secondary</strong><code>#7D7A75</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#9B9A97"></span><strong>--text-tertiary</strong><code>#9B9A97</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#387DC9"></span><strong>--color-blue / --color-link</strong><code>#387DC9</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#6B5CA8"></span><strong>--color-link-visited</strong><code>#6B5CA8</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#245A99"></span><strong>--color-link-active</strong><code>#245A99</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#CF5148"></span><strong>--color-red</strong><code>#CF5148</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#D27B2D"></span><strong>--color-orange</strong><code>#D27B2D</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#50946E"></span><strong>--color-green</strong><code>#50946E</code></div>
+                <div class="sg-swatch"><span class="sg-chip" style="background:#9A6BB4"></span><strong>--color-purple</strong><code>#9A6BB4</code></div>
+            </div>
+            <h3>Callouts</h3>
+            <div class="sg-row">
+                <div class="callout callout-blue">Informativo (azul)</div>
+                <div class="callout callout-green">Sucesso (verde)</div>
+                <div class="callout callout-yellow">Atenção (amarelo)</div>
+                <div class="callout callout-red">Erro (vermelho)</div>
+                <div class="callout callout-gray">Neutro (cinza)</div>
+            </div>
+        </section>
+
+        <section id="tipografia" class="sg-section">
+            <h2>Tipografia</h2>
+            <p>Fonte do sistema (<code>ui-sans-serif, -apple-system, system-ui, "Segoe UI", Helvetica, Arial, sans-serif</code>), corpo 15px, entrelinha 1,55.</p>
+            <div class="sg-type-demo">
+                <h1>H1 · 32px / 700 — Título da página</h1>
+                <h2>H2 · 20px / 600 — Seção</h2>
+                <h3>H3 · 16px / 600 — Subseção</h3>
+                <h4>H4 · 14px / 600 — Rótulo de bloco</h4>
+                <p>Corpo · 15px / 400 — Texto de apoio com <strong>destaque</strong> e <a href="#tipografia">link</a>.</p>
+                <p class="field-label">Rótulo de campo · 12,5px / 500</p>
+                <p class="field-help">Texto de ajuda · 12px</p>
+                <p><small>Legenda · 12px</small></p>
+                <code>código · monoespaçada</code>
+            </div>
+        </section>
+
+        <section id="grid" class="sg-section">
+            <h2>Grid e espaçamento</h2>
+            <p>Grid documentado de 12 colunas, largura máxima de 1200px e gutter de 24px no desktop (16px em telas menores que 960px). As páginas internas usam largura de leitura de 860px (1080px em telas administrativas).</p>
+            <dl class="sg-tokens">
+                <div><dt><code>--grid-max-width</code></dt><dd>1200px</dd></div>
+                <div><dt><code>--grid-columns</code></dt><dd>12</dd></div>
+                <div><dt><code>--grid-gutter</code></dt><dd>24px</dd></div>
+                <div><dt><code>--grid-gutter-sm</code></dt><dd>16px (≤ 960px)</dd></div>
+                <div><dt><code>--radius-sm / md / lg</code></dt><dd>4px / 6px / 10px</dd></div>
+                <div><dt><code>--shadow-sm / md</code></dt><dd>0 1px 2px / 0 8px 24px</dd></div>
+            </dl>
+            <div class="container-grid sg-grid-demo">
+                <div class="grid">
+                    <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span>
+                    <span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span>
+                </div>
+            </div>
+            <p class="sg-note">Exemplo com <code>.container-grid &gt; .grid</code>: 12 colunas iguais com <code>gap: var(--grid-gutter)</code>; em telas ≤ 640px o grid passa a uma coluna.</p>
+        </section>
+
+        <section id="componentes" class="sg-section">
+            <h2>Componentes</h2>
+            <h3>Botões</h3>
+            <div class="sg-row">
+                <button type="button" class="btn">Secundário</button>
+                <button type="button" class="btn btn-primary">Primário</button>
+                <button type="button" class="btn btn-outline">Contorno</button>
+                <button type="button" class="btn btn-danger">Perigo</button>
+                <button type="button" class="btn btn-sm">Pequeno</button>
+                <button type="button" class="btn" disabled>Desabilitado</button>
+                <button type="button" class="btn btn-primary is-loading" aria-busy="true">Carregando</button>
+            </div>
+            <p class="sg-note">Todo botão tem estados <code>default</code>, <code>:hover</code>, <code>:focus-visible</code> (contorno azul de 2px), <code>:active</code> (deslocamento de 1px e fundo mais escuro), <code>:disabled</code> (opacidade 0,55) e <code>.is-loading</code> (spinner + <code>aria-busy</code>). Pressione Tab para ver o foco.</p>
+
+            <h3>Links</h3>
+            <div class="sg-row sg-link-demo">
+                <a href="#estados">Link padrão</a>
+                <a href="#componentes" class="sg-visited-demo">Aparência de visitado</a>
+                <a href="#estados" class="sg-hover-demo">Aparência de hover</a>
+                <a href="#estados" class="sg-active-demo">Aparência de ativo</a>
+            </div>
+            <p class="sg-note">Estados de link: padrão <code>#387DC9</code>, visitado <code>#6B5CA8</code>, hover com sublinhado, foco visível com contorno azul, ativo <code>#245A99</code>. No exemplo acima as variações são apenas demonstrações visuais em linha; o comportamento real vem dos seletores globais.</p>
+
+            <h3>Badges e tags</h3>
+            <div class="sg-row">
+                <span class="badge badge-neutral">Neutro</span>
+                <span class="badge badge-success">Sucesso</span>
+                <span class="badge badge-warning">Atenção</span>
+                <span class="badge badge-error">Erro</span>
+                <span class="question-result-tag question-result-correct">Você acertou</span>
+                <span class="question-result-tag question-result-wrong">Você errou</span>
+            </div>
+
+            <h3>Cartões e superfícies</h3>
+            <div class="sg-row">
+                <article class="card" style="flex:1 1 220px; margin:0;">
+                    <h3>Cartão</h3>
+                    <p class="muted">Superfície branca, borda sutil e raio de 10px.</p>
+                </article>
+                <article class="stat-card" style="flex:0 0 160px;">
+                    <p class="stat-label">Total resolvido</p>
+                    <p class="stat-value">128</p>
+                </article>
+            </div>
+
+            <h3>Caixa de notificação</h3>
+            <div class="resp-notification sg-static-toast" role="status">
+                <span class="resp-notification-icon" aria-hidden="true"><img class="icon icon-sm" src="/static/icons/icon-flag.svg" alt=""></span>
+                <span class="resp-notification-copy"><strong class="resp-notification-title">RESPdi</strong><span class="resp-notification-message">Exemplo de aviso não bloqueante.</span></span>
+                <button type="button" class="resp-notification-close" aria-label="Fechar notificação"><img class="icon icon-sm" src="/static/icons/icon-close.svg" alt=""></button>
+            </div>
+
+            <h3>Gráfico de linha</h3>
+            <div class="perf-chart-wrap sg-chart-demo">
+                <svg class="perf-chart-svg" viewBox="0 0 640 200" role="img" aria-label="Exemplo de gráfico de linha da taxa de acerto por mês">
+                    <title>Taxa de acerto por mês (exemplo)</title>
+                    <line class="perf-chart-grid" x1="36" y1="16" x2="628" y2="16"></line>
+                    <line class="perf-chart-grid" x1="36" y1="94" x2="628" y2="94"></line>
+                    <line class="perf-chart-grid" x1="36" y1="172" x2="628" y2="172"></line>
+                    <text class="perf-chart-axis-label" x="28" y="19.5" text-anchor="end">100%</text>
+                    <text class="perf-chart-axis-label" x="28" y="97.5" text-anchor="end">50%</text>
+                    <text class="perf-chart-axis-label" x="28" y="175.5" text-anchor="end">0%</text>
+                    <text class="perf-chart-axis-label" x="85.3" y="192" text-anchor="middle">jul</text>
+                    <text class="perf-chart-axis-label" x="184" y="192" text-anchor="middle">ago</text>
+                    <text class="perf-chart-axis-label" x="282.7" y="192" text-anchor="middle">set</text>
+                    <text class="perf-chart-axis-label" x="381.3" y="192" text-anchor="middle">out</text>
+                    <text class="perf-chart-axis-label" x="480" y="192" text-anchor="middle">nov</text>
+                    <text class="perf-chart-axis-label" x="578.7" y="192" text-anchor="middle">dez</text>
+                    <path class="perf-chart-line" d="M85.3 94 L184 70.6 L282.7 78.4 L381.3 47.2 L480 55 L578.7 31.6"></path>
+                    <circle class="perf-chart-dot" cx="85.3" cy="94" r="3.2"></circle>
+                    <circle class="perf-chart-dot" cx="184" cy="70.6" r="3.2"></circle>
+                    <circle class="perf-chart-dot" cx="282.7" cy="78.4" r="3.2"></circle>
+                    <circle class="perf-chart-dot" cx="381.3" cy="47.2" r="3.2"></circle>
+                    <circle class="perf-chart-dot" cx="480" cy="55" r="3.2"></circle>
+                    <circle class="perf-chart-dot is-latest" cx="578.7" cy="31.6" r="3.2"></circle>
+                </svg>
+            </div>
+            <p class="sg-note">Gráficos de linha usam traço de 2px em <code>--color-blue</code>, grade em <code>--border-subtle</code>, rótulos em <code>--text-tertiary</code> e pontos vazados com preenchimento em <code>--bg-primary</code>. Sem gradientes, sombras fortes ou cores saturadas. O período é escolhido em um controle segmentado (7 dias, 30 dias, 6 meses, 12 meses); dias sem respostas não viram 0% e aparecem como “Sem respostas” no tooltip.</p>
+        </section>
+
+        <section id="estados" class="sg-section">
+            <h2>Estados interativos</h2>
+            <table class="sg-table">
+                <thead>
+                    <tr><th>Elemento</th><th>Padrão</th><th>Hover</th><th>Foco</th><th>Ativo</th><th>Visitado</th><th>Desabilitado / carregando</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>Links</td><td>Azul</td><td>Sublinhado</td><td>Contorno 2px</td><td>Azul escuro</td><td>Roxo</td><td>—</td></tr>
+                    <tr><td>Botões</td><td>Borda cinza</td><td>Fundo <code>--bg-hover</code></td><td>Contorno 2px</td><td>1px para baixo</td><td>Mantém cor</td><td>Opacidade 0,55 / <code>.is-loading</code></td></tr>
+                    <tr><td>Campos</td><td>Borda cinza</td><td>—</td><td>Borda e halo azuis</td><td>—</td><td>—</td><td>Fundo cinza, opacidade 0,7</td></tr>
+                    <tr><td>Abas / segmentos</td><td>Neutro</td><td>Fundo <code>--bg-hover</code></td><td>Contorno 2px</td><td>1px para baixo</td><td>—</td><td>—</td></tr>
+                </tbody>
+            </table>
+        </section>
+
+        <section id="icones" class="sg-section">
+            <h2>Ícones</h2>
+            <p>Arquivos SVG quadrados de 24×24 em <code>/static/icons/</code>, com nomes no padrão <code>icon-{nome}.svg</code>, traço preto de 1,8px. Aplicados com <code>&lt;img class="icon"&gt;</code> para manter consistência entre páginas e scripts.</p>
+            <div class="sg-icons">
+                <figure><img src="/static/icons/icon-arrow-left.svg" alt=""><figcaption>icon-arrow-left</figcaption></figure>
+                <figure><img src="/static/icons/icon-arrow-right.svg" alt=""><figcaption>icon-arrow-right</figcaption></figure>
+                <figure><img src="/static/icons/icon-book.svg" alt=""><figcaption>icon-book</figcaption></figure>
+                <figure><img src="/static/icons/icon-chart.svg" alt=""><figcaption>icon-chart</figcaption></figure>
+                <figure><img src="/static/icons/icon-chevron-right.svg" alt=""><figcaption>icon-chevron-right</figcaption></figure>
+                <figure><img src="/static/icons/icon-close.svg" alt=""><figcaption>icon-close</figcaption></figure>
+                <figure><img src="/static/icons/icon-dashboard.svg" alt=""><figcaption>icon-dashboard</figcaption></figure>
+                <figure><img src="/static/icons/icon-external-link.svg" alt=""><figcaption>icon-external-link</figcaption></figure>
+                <figure><img src="/static/icons/icon-file.svg" alt=""><figcaption>icon-file</figcaption></figure>
+                <figure><img src="/static/icons/icon-flag.svg" alt=""><figcaption>icon-flag</figcaption></figure>
+                <figure><img src="/static/icons/icon-folder.svg" alt=""><figcaption>icon-folder</figcaption></figure>
+                <figure><img src="/static/icons/icon-image.svg" alt=""><figcaption>icon-image</figcaption></figure>
+                <figure><img src="/static/icons/icon-notebook.svg" alt=""><figcaption>icon-notebook</figcaption></figure>
+                <figure><img src="/static/icons/icon-pdf.svg" alt=""><figcaption>icon-pdf</figcaption></figure>
+                <figure><img src="/static/icons/icon-refresh.svg" alt=""><figcaption>icon-refresh</figcaption></figure>
+                <figure><img src="/static/icons/icon-scissors.svg" alt=""><figcaption>icon-scissors</figcaption></figure>
+                <figure><img src="/static/icons/icon-search.svg" alt=""><figcaption>icon-search</figcaption></figure>
+                <figure><img src="/static/icons/icon-shield.svg" alt=""><figcaption>icon-shield</figcaption></figure>
+                <figure><img src="/static/icons/icon-star.svg" alt=""><figcaption>icon-star</figcaption></figure>
+                <figure><img src="/static/icons/icon-star-filled.svg" alt=""><figcaption>icon-star-filled</figcaption></figure>
+                <figure><img src="/static/icons/icon-user.svg" alt=""><figcaption>icon-user</figcaption></figure>
+                <figure><img src="/static/icons/icon-video.svg" alt=""><figcaption>icon-video</figcaption></figure>
+            </div>
+            <p class="sg-note">O favicon é um PNG quadrado de 512×512 em <code>/static/favicon.png</code>.</p>
+        </section>
+
+        <section id="formularios" class="sg-section">
+            <h2>Formulários e mensagens de erro</h2>
+            <form onsubmit="return false;" novalidate class="sg-form-demo">
+                <fieldset>
+                    <legend>Exemplo de grupo de campos</legend>
+                    <div class="field">
+                        <label for="sg-nome">Nome</label>
+                        <input type="text" id="sg-nome" placeholder="Ex.: Revisar anemia" required aria-required="true">
+                        <p class="field-error" id="sg-nome-erro">Informe um nome para continuar.</p>
+                    </div>
+                    <div class="field">
+                        <label for="sg-opcional">Observação <span class="field-optional">(opcional)</span></label>
+                        <input type="text" id="sg-opcional" placeholder="Sem preenchimento obrigatório">
+                        <p class="field-help">Texto de ajuda aparece abaixo do campo.</p>
+                    </div>
+                    <div class="field">
+                        <label for="sg-desabilitado">Campo desabilitado</label>
+                        <input type="text" id="sg-desabilitado" value="Não editável" disabled>
+                    </div>
+                    <p class="form-error" role="alert">Mensagem de erro geral do formulário (ex.: falha de conexão).</p>
+                    <button type="button" class="btn btn-primary is-loading" aria-busy="true">Enviando…</button>
+                </fieldset>
+            </form>
+            <ul class="sg-rules">
+                <li>Todo formulário usa <code>&lt;fieldset&gt;</code> e <code>&lt;legend&gt;</code> (visível ou <code>.sr-only</code>).</li>
+                <li>Campos obrigatórios usam <code>required</code> e <code>aria-required="true"</code> (sem marcação visual em vermelho); campos opcionais usam o marcador neutro <code>.field-optional</code>.</li>
+                <li>Erro de campo aparece sempre abaixo do campo, em <code>.field-error</code> vermelho, e o campo recebe <code>aria-invalid="true"</code> e borda vermelha.</li>
+                <li>Erro geral do formulário usa <code>.form-error</code> no topo do formulário, com <code>role="alert"</code>.</li>
+                <li>Ao enviar, o botão recebe <code>.is-loading</code>, <code>aria-busy="true"</code> e <code>disabled</code> até a resposta.</li>
+            </ul>
+        </section>
+
+        <section id="paginas-erro" class="sg-section">
+            <h2>Páginas de erro</h2>
+            <p>A página 404 tem layout próprio, sem texto puro: ilustração tipográfica, mensagem clara e caminhos de volta. A página 500 segue o mesmo padrão visual.</p>
+            <div class="sg-row">
+                <a class="btn" href="/pagina-que-nao-existe">Ver exemplo de 404</a>
+                <a class="btn" href="/404.html">Abrir 404.html</a>
+                <a class="btn" href="/500.html">Abrir 500.html</a>
+            </div>
+        </section>
+    </main>
+
+    <footer class="sg-footer">
+        <p>RESPdi · Guia de estilo vivo · Referência: Front-End Design Checklist, item 1 (exceto ajustes de contraste).</p>
+    </footer>
+</body>
+</html>

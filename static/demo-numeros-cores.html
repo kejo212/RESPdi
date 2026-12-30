@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Demo — Números e cores</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #2c2c2b;
+      --muted: #7d7a75;
+      --line: rgba(28, 19, 1, .11);
+      --red: #dc3d32;
+      --orange: #f07827;
+      --yellow: #f2c43d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #fff;
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    main { width: min(100% - 40px, 980px); margin: 0 auto; padding: 56px 0 72px; }
+    .eyebrow { margin: 0 0 8px; color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: .1em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(30px, 5vw, 44px); letter-spacing: -.045em; }
+    .intro { max-width: 620px; margin: 10px 0 30px; color: var(--muted); font-size: 15px; line-height: 1.65; }
+    .samples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .sample { min-height: 210px; padding: 20px 22px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+    .sample h2 { margin: 0; font-size: 14px; font-weight: 600; }
+    .sample p { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .number {
+      display: block;
+      margin-top: 22px;
+      font-size: clamp(58px, 11vw, 92px);
+      font-weight: 760;
+      line-height: .95;
+      letter-spacing: -.075em;
+      font-variant-numeric: tabular-nums;
+    }
+    .solid { animation: solid-cycle 4s ease-in-out infinite; }
+    .fixed-gradient {
+      color: transparent;
+      background: linear-gradient(100deg, var(--red), var(--orange) 52%, var(--yellow));
+      background-clip: text;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .flow-gradient {
+      color: transparent;
+      background: linear-gradient(105deg, var(--red) 5%, var(--orange) 35%, var(--yellow) 58%, var(--red) 92%);
+      background-size: 240% 100%;
+      background-clip: text;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: gradient-flow 5s ease-in-out infinite;
+    }
+    .glow-wrap { position: relative; isolation: isolate; }
+    .glow-wrap::before {
+      position: absolute;
+      z-index: -1;
+      inset: 38px auto auto 10px;
+      width: 175px;
+      height: 62px;
+      border-radius: 50%;
+      background: linear-gradient(90deg, rgba(220, 61, 50, .22), rgba(240, 120, 39, .2), rgba(242, 196, 61, .18));
+      content: "";
+      filter: blur(22px);
+      animation: glow-cycle 4s ease-in-out infinite;
+    }
+    .glow { animation: solid-cycle 4s ease-in-out infinite; }
+    .caption { margin-top: 18px !important; }
+    @keyframes solid-cycle {
+      0%, 100% { color: var(--red); }
+      50% { color: var(--yellow); }
+      72% { color: var(--orange); }
+    }
+    @keyframes gradient-flow {
+      0%, 100% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+    }
+    @keyframes glow-cycle {
+      0%, 100% { opacity: .48; transform: translateX(0); }
+      50% { opacity: .9; transform: translateX(28px); }
+    }
+    @media (max-width: 620px) {
+      main { width: min(100% - 28px, 460px); padding-top: 34px; }
+      .samples { grid-template-columns: 1fr; gap: 10px; }
+      .sample { min-height: 180px; padding: 18px; }
+      .number { margin-top: 18px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">RESPdi · demonstração visual</p>
+      <h1>Números em movimento</h1>
+      <p class="intro">Quatro maneiras de aplicar vermelho, laranja e amarelo em números grandes — da troca suave de cor ao gradiente animado.</p>
+    </header>
+
+    <section class="samples" aria-label="Variações de cor para números">
+      <article class="sample">
+        <h2>1. Troca de cor</h2>
+        <p>A cor do número transita suavemente entre tons quentes.</p>
+        <strong class="number solid">72%</strong>
+      </article>
+      <article class="sample">
+        <h2>2. Gradiente fixo</h2>
+        <p>As três cores aparecem juntas, sem movimento.</p>
+        <strong class="number fixed-gradient">84%</strong>
+      </article>
+      <article class="sample">
+        <h2>3. Gradiente fluido</h2>
+        <p>O gradiente desliza pelo texto de forma contínua.</p>
+        <strong class="number flow-gradient">91%</strong>
+      </article>
+      <article class="sample">
+        <h2>4. Cor com brilho</h2>
+        <p>Um halo suave acompanha a transição do número.</p>
+        <div class="glow-wrap"><strong class="number glow">63%</strong></div>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

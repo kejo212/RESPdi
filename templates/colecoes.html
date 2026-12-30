@@ -3,79 +3,152 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RESPdi - Coleções</title>
+    <title>RESPdi — Cadernos</title>
     <link rel="icon" type="image/png" href="/static/favicon.png">
-    <link rel="stylesheet" href="/static/notion-theme.css?v=1">
+    <link rel="stylesheet" href="/static/notion-theme.css?v=20261229-23">
 </head>
-<body>
-    
+<body class="page-collections">
     {% include 'sidebar.html' %}
 
-    <main style="max-width: 900px; margin: 0 auto; padding: 24px;">
-        <header style="margin-bottom: 24px;">
-            <h1>Coleções</h1>
-            <p class="meta">Suas listas, simulados, cadernos e favoritos em um só lugar</p>
-        </header>
+    <main class="page">
+        <div class="page-inner">
+            <header class="page-header page-header-row">
+                <div>
+                    <h1>Cadernos</h1>
+                    <p class="page-subtitle">Seus cadernos de questões, todos em um só lugar.</p>
+                </div>
+                <div class="row wrap">
+                    <label class="switch" title="Desfoca as tags de tema das questões">
+                        <span>Anti-spoiler</span>
+                        <input type="checkbox" id="toggle-temas">
+                        <span class="switch-track" aria-hidden="true"></span>
+                    </label>
+                    <button type="button" class="btn btn-primary" onclick="abrirModalCaderno()">Novo caderno</button>
+                </div>
+            </header>
 
-        <!-- Abas de tipo -->
-        <div style="display: flex; gap: 8px; margin-bottom: 24px; border-bottom: 1px solid var(--border-subtle); padding-bottom: 12px;">
-            <button type="button" class="btn" data-colecao-tab="todas" style="font-size: 13px;">Todas</button>
-            <button type="button" class="btn" data-colecao-tab="lista" style="font-size: 13px;">Listas</button>
-            <button type="button" class="btn" data-colecao-tab="simulado" style="font-size: 13px;">Simulados</button>
-            <button type="button" class="btn" data-colecao-tab="caderno" style="font-size: 13px;">Cadernos</button>
-            <button type="button" class="btn" data-colecao-tab="favorito" style="font-size: 13px;">Favoritos</button>
-        </div>
+            <section id="colecoes-browse">
+                <div class="collections-toolbar">
+                    <div id="colecoes-breadcrumb" class="collection-breadcrumb"></div>
+                    <fieldset class="collections-controls-fieldset">
+                        <legend class="sr-only">Buscar e ordenar cadernos</legend>
+                        <div class="collections-controls">
+                            <input id="busca-colecoes" type="search" placeholder="Buscar cadernos..." aria-label="Buscar cadernos (opcional)">
+                            <select id="ordenar-colecoes" aria-label="Ordenar cadernos">
+                                <option value="recentes">Mais recentes</option>
+                                <option value="antigas">Mais antigas</option>
+                                <option value="nome">Nome (A–Z)</option>
+                            </select>
+                        </div>
+                    </fieldset>
+                </div>
 
-        <!-- Ações -->
-        <div style="display: flex; gap: 8px; margin-bottom: 24px;">
-            <button type="button" class="btn btn-primary" onclick="abrirCriacaoPorFiltro('lista')" style="font-size: 13px;">
-                + Nova lista
-            </button>
-            <button type="button" class="btn" onclick="abrirCriacaoPorFiltro('simulado')" style="font-size: 13px;">
-                + Novo simulado
-            </button>
-        </div>
+                <p class="collection-summary">
+                    <span><strong id="colecoes-total">0</strong> cadernos</span>
+                    <span><strong id="colecoes-questoes-total">0</strong> questões incluídas</span>
+                </p>
 
-        <!-- Lista de coleções -->
-        <div id="colecoes-container">
-            <div class="empty-state">
-                <div class="empty-state-icon">📚</div>
-                <p>Carregando coleções...</p>
-            </div>
+                <section id="colecoes-vazio" class="empty-state hidden">
+                    <strong>Seus cadernos aparecerão aqui</strong>
+                    <p>Crie um caderno a partir dos filtros do banco de questões ou salve uma seleção atual.</p>
+                    <button type="button" class="btn btn-primary" onclick="abrirModalCaderno()">Criar primeiro caderno</button>
+                </section>
+
+                <section id="colecoes-lista" class="card">
+                    <div class="table-wrap collections-table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Nome</th>
+                                    <th>Tipo</th>
+                                    <th>Criação</th>
+                                    <th>Questões</th>
+                                    <th>Respondidas</th>
+                                    <th>Certas</th>
+                                    <th>Erradas</th>
+                                    <th>Ações</th>
+                                </tr>
+                            </thead>
+                            <tbody id="colecoes-table-body"></tbody>
+                        </table>
+                    </div>
+                    <div id="colecoes-mobile-cards" class="mobile-cards"></div>
+                </section>
+            </section>
+
+            <section id="colecao-ativa" class="hidden">
+                <div class="active-collection-head">
+                    <div>
+                        <span class="eyebrow" id="colecao-tipo">Caderno</span>
+                        <h2 id="colecao-titulo">Nome</h2>
+                        <p id="colecao-detalhes" class="small muted"></p>
+                    </div>
+                    <div class="row wrap">
+                        <button type="button" class="btn" onclick="fecharColecaoSalva()">Voltar aos cadernos</button>
+                    </div>
+                </div>
+                <section id="modo-fazer-questoes" class="hidden">
+                    <header class="page-header">
+                        <div class="row justify-between items-center">
+                            <button type="button" class="btn btn-sm" onclick="sairFazerQuestoes()"><img class="icon icon-inline" src="/static/icons/icon-arrow-left.svg" alt=""> <span id="quiz-voltar-label">Voltar ao caderno</span></button>
+                            <div class="quiz-contador" id="quiz-contador">Questão <strong id="quiz-indice">1</strong> de <strong id="quiz-total">0</strong></div>
+                        </div>
+                    </header>
+                    <article class="question-card quiz-card" id="questao-individual">
+                        <div class="question-meta">
+                            <span id="quiz-tipo" class="badge badge-neutral"></span>
+                            <span id="quiz-status-tag" class="question-result-tag hidden"></span>
+                        </div>
+                        <div class="question-statement" id="quiz-enunciado"></div>
+                        <div class="question-options" id="quiz-alternativas"></div>
+                        <div class="quiz-actions row">
+                            <button type="button" class="btn btn-sm quiz-btn-icon" id="btn-quiz-anterior" onclick="questaoAnterior()" disabled aria-label="Questão anterior"><img src="/static/icons/icon-arrow-left.svg" alt=""></button>
+                            <button type="button" class="btn btn-sm quiz-btn-texto" id="btn-quiz-responder" onclick="responderQuestaoAtual()">Responder</button>
+                            <button type="button" class="btn btn-sm quiz-btn-icon" id="btn-quiz-proximo" onclick="proximaQuestao()" aria-label="Próxima questão"><img src="/static/icons/icon-arrow-right.svg" alt=""></button>
+                            <button type="button" class="btn btn-sm quiz-btn-icon" onclick="mostrarResolucaoAtual()" aria-label="Ver resolução"><img src="/static/icons/icon-book.svg" alt=""></button>
+                            <button type="button" class="btn btn-sm quiz-btn-icon" id="btn-quiz-favorito" onclick="alternarFavoritoQuiz()" aria-label="Favoritar questão"><img src="/static/icons/icon-star.svg" alt=""></button>
+                            <button type="button" class="btn btn-sm quiz-btn-icon" onclick="reportarQuestaoAtual()" aria-label="Reportar questão"><img src="/static/icons/icon-flag.svg" alt=""></button>
+                        </div>
+                        <div id="quiz-resolucao" class="question-resolution hidden"><p class="question-resolution-title">Resolução</p><p id="quiz-comentario" class="question-resolution-body"></p></div>
+                        <div id="quiz-feedback" class="callout hidden"></div>
+                    </article>
+                </section>
+                <div id="questoes-container"></div>
+            </section>
         </div>
     </main>
 
-    <!-- Modal Criar Pasta -->
-    <div id="modal-pasta" class="hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px;">
-        <div class="card" style="max-width: 500px; width: 100%;">
-            <h3 style="margin-bottom: 16px;">Criar pasta</h3>
-            <label style="display: block; margin-bottom: 16px;">
-                <span style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px;">Nome da pasta</span>
-                <input id="nome-pasta" maxlength="100" placeholder="Ex.: Revisões de clínica médica" autocomplete="off">
-            </label>
-            <div style="display: flex; gap: 8px; justify-content: flex-end;">
-                <button type="button" class="btn" onclick="fecharModalPasta()">Cancelar</button>
-                <button type="button" class="btn btn-primary" onclick="salvarPasta()">Criar pasta</button>
+    <!-- Criar caderno (único tipo de coleção) -->
+    <div id="modal-caderno" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-caderno-title">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3 id="modal-caderno-title">Criar caderno</h3>
+                    <p>Sorteia uma quantidade fixa de questões dos filtros atuais para revisão.</p>
+                </div>
+                <button type="button" class="icon-btn" onclick="fecharModalCaderno()" aria-label="Fechar"><img class="icon icon-sm" src="/static/icons/icon-close.svg" alt=""></button>
+            </div>
+            <fieldset>
+                <legend class="sr-only">Dados do novo caderno</legend>
+                <div class="field">
+                    <label class="field-label" for="nome-caderno">Nome do caderno</label>
+                    <input type="text" id="nome-caderno" maxlength="100" placeholder="Ex.: Erros de cardiologia" autocomplete="off" required aria-required="true">
+                    <p class="field-error" id="nome-caderno-erro"></p>
+                </div>
+                <div class="field" style="margin-top: 12px;">
+                    <label class="field-label" for="qtd-caderno">Quantidade de questões</label>
+                    <input type="number" id="qtd-caderno" min="1" max="60" placeholder="Ex.: 30" required aria-required="true">
+                    <p class="form-hint">Cada caderno pode ter até 60 questões.</p>
+                    <p class="field-error" id="qtd-caderno-erro"></p>
+                </div>
+            </fieldset>
+            <div class="modal-actions">
+                <button type="button" class="btn" onclick="fecharModalCaderno()">Cancelar</button>
+                <button type="button" class="btn btn-primary" id="btn-salvar-caderno" onclick="salvarCaderno()">Criar caderno</button>
             </div>
         </div>
     </div>
 
-    <script src="/static/app.js?v=3"></script>
-    <script>
-        // Bind tab events
-        document.querySelectorAll('[data-colecao-tab]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                document.querySelectorAll('[data-colecao-tab]').forEach(b => b.classList.remove('btn-primary'));
-                btn.classList.add('btn-primary');
-                filtrarColecoes(btn.dataset.colecaoTab);
-            });
-        });
-
-        // Initialize
-        document.addEventListener('DOMContentLoaded', () => {
-            document.querySelector('[data-colecao-tab="todas"]').classList.add('btn-primary');
-            carregarColecoes();
-        });
-    </script>
+    <script src="/static/app.js?v=20261229-23"></script>
 </body>
 </html>

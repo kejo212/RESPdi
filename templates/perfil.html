@@ -3,86 +3,57 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RESPdi - Perfil</title>
+    <title>RESPdi — Perfil</title>
     <link rel="icon" type="image/png" href="/static/favicon.png">
-    <link rel="stylesheet" href="/static/notion-theme.css?v=1">
+    <link rel="stylesheet" href="/static/notion-theme.css?v=20261229-23">
 </head>
-<body>
-    
+<body class="page-profile">
     {% include 'sidebar.html' %}
 
-    <main style="max-width: 600px; margin: 0 auto; padding: 24px;">
-        <header style="margin-bottom: 24px;">
-            <h1>Meu Perfil</h1>
-            <p class="meta">Gerencie seus dados e configurações da conta</p>
-        </header>
+    <main class="page">
+        <div class="page-inner">
+            <header class="page-header">
+                <h1>Meu perfil</h1>
+                <p class="page-subtitle">Gerencie seus dados e configurações da conta.</p>
+            </header>
 
-        <div class="card" style="text-align: center; padding: 32px;">
-            <!-- Avatar -->
-            <div id="big-avatar" style="width: 96px; height: 96px; margin: 0 auto 16px; background: var(--callout-blue); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 40px; font-weight: 700; color: var(--color-blue);">
-                U
-            </div>
-            
-            <!-- Nome -->
-            <h2 id="nome-user" style="font-size: 24px; margin: 0 0 8px;">Usuário</h2>
-            <p style="font-size: 14px; color: var(--text-secondary); margin: 0 0 24px;">Membro da plataforma RESPdi</p>
-            
-            <!-- Ações -->
-            <button id="logout-btn" class="btn" style="background: var(--callout-red); color: var(--color-red); border-color: var(--callout-red);">
-                Sair do Sistema
-            </button>
-        </div>
+            <section class="card profile-card">
+                <div id="avatar-drop" class="profile-avatar-wrap">
+                    <div id="big-avatar" class="profile-avatar">U</div>
+                    <button id="avatar-trigger" type="button" class="profile-avatar-edit" aria-label="Alterar foto de perfil" title="Alterar foto">
+                        <img src="/static/icons/icon-camera.svg" alt="">
+                    </button>
+                </div>
+                <div class="grow">
+                    <h2 id="nome-user">Usuário</h2>
+                    <p>Membro da plataforma RESPdi</p>
+                    <div class="profile-avatar-actions">
+                        <input id="avatar-file" class="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" tabindex="-1" aria-hidden="true">
+                        <button id="avatar-upload-btn" type="button" class="btn btn-sm">Escolher foto</button>
+                        <button id="avatar-remove-btn" type="button" class="btn btn-sm btn-danger hidden">Remover foto</button>
+                        <span class="profile-avatar-hint">JPG, PNG ou WebP · recorte quadrado automático</span>
+                    </div>
+                    <p id="avatar-status" class="profile-avatar-status" role="status" aria-live="polite"></p>
+                    <button id="logout-btn" type="button" class="btn btn-danger">Sair do sistema</button>
+                </div>
+            </section>
 
-        <!-- Estatísticas da Conta -->
-        <div class="card" style="margin-top: 24px;">
-            <h3 style="font-size: 16px; margin-bottom: 16px;">Estatísticas</h3>
-            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px;">
-                <div>
-                    <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 4px;">Questões Resolvidas</p>
-                    <p style="font-size: 24px; font-weight: 700; margin: 0;" id="perfil-stat-total">0</p>
+            <section class="card">
+                <h3>Estatísticas da conta</h3>
+                <div class="two-col">
+                    <div>
+                        <p class="stat-label">Questões resolvidas</p>
+                        <p class="stat-value" id="perfil-stat-total">0</p>
+                    </div>
+                    <div>
+                        <p class="stat-label">Taxa de acerto</p>
+                        <p class="stat-value" id="perfil-stat-taxa">0%</p>
+                    </div>
                 </div>
-                <div>
-                    <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 4px;">Taxa de Acerto</p>
-                    <p style="font-size: 24px; font-weight: 700; margin: 0;" id="perfil-stat-taxa">0%</p>
-                </div>
-            </div>
+            </section>
         </div>
     </main>
 
-    <script src="/static/app.js?v=3"></script>
-    <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            const user = localStorage.getItem('currentUser');
-            if (user) {
-                document.getElementById('nome-user').innerText = user;
-                document.getElementById('big-avatar').innerText = user.charAt(0).toUpperCase();
-                
-                // Atualizar estatísticas
-                const ids = Object.keys(progressoUsuario);
-                const correct = ids.filter(id => progressoUsuario[id]?.acertou).length;
-                const rate = ids.length ? Math.round((correct / ids.length) * 100) : 0;
-                
-                document.getElementById('perfil-stat-total').innerText = ids.length;
-                document.getElementById('perfil-stat-taxa').innerText = rate + '%';
-            }
-            
-            if (document.getElementById('sidebar-avatar') && user) {
-                document.getElementById('sidebar-avatar').innerText = user.charAt(0).toUpperCase();
-            }
-            if (document.getElementById('topbar-username') && user) {
-                document.getElementById('topbar-username').innerText = user;
-            }
-            if (document.getElementById('topbar-avatar') && user) {
-                document.getElementById('topbar-avatar').innerText = user.charAt(0).toUpperCase();
-            }
-        });
-
-        document.getElementById('logout-btn').addEventListener('click', () => {
-            if (confirm('Tem certeza que deseja sair?')) {
-                localStorage.removeItem('currentUser');
-                window.location.href = '/';
-            }
-        });
-    </script>
+    <script src="/static/app.js?v=20261229-23"></script>
 </body>
 </html>

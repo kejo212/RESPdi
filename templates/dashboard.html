@@ -3,89 +3,416 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RESPdi - Início</title>
+    <title>RESPdi — Dashboard</title>
     <link rel="icon" type="image/png" href="/static/favicon.png">
-    <link rel="stylesheet" href="/static/notion-theme.css?v=1">
+    <link rel="stylesheet" href="/static/notion-theme.css?v=20261229-23">
+    <style>
+        .dashboard-update-notes { margin: 0 0 22px; padding: 15px 17px; border: 1px solid rgba(215, 177, 56, .24); border-radius: 8px; background: rgba(255, 237, 153, .34); }
+        .dashboard-update-notes__head { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+        .dashboard-update-notes__head h2 { margin: 0; font-size: 13px; font-weight: 650; }
+        .dashboard-update-notes__head span { color: rgba(44, 44, 43, .62); font-size: 11px; }
+        .dashboard-update-notes__list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; margin: 0; padding: 0; list-style: none; }
+        .dashboard-update-notes__item { min-width: 0; color: rgba(44, 44, 43, .78); font-size: 12px; line-height: 1.5; }
+        .dashboard-update-notes__item a { color: #65521d; font-weight: 600; text-decoration-color: rgba(101, 82, 29, .38); text-underline-offset: 2px; }
+        .dashboard-update-notes__item a:hover { color: #3e3212; text-decoration-color: currentColor; }
+        @media (max-width: 600px) { .dashboard-update-notes { padding: 13px 14px; } .dashboard-update-notes__list { grid-template-columns: 1fr; gap: 7px; } }
+        .dashboard-overview { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(275px, .8fr); align-items: start; gap: 22px; }
+        .dashboard-progress { min-width: 0; margin: 8px 0 0; text-align: center; }
+        .dashboard-summary-column { display: flex; min-width: 0; flex-direction: column; gap: 14px; }
+        .dashboard-summary-column .stats-grid { grid-template-columns: 1fr; margin: 0; }
+        .dashboard-header-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+        .dashboard-streak-tag { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; margin-top: 3px; padding: 7px 11px; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--bg-primary); color: var(--text-secondary); font-size: 12px; font-weight: 550; line-height: 1; white-space: nowrap; }
+        .dashboard-streak-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #a5a29d; }
+        .dashboard-streak-tag.is-active { border-color: rgba(54, 137, 91, .24); background: rgba(54, 137, 91, .07); color: #286f45; }
+        .dashboard-streak-tag.is-active .dashboard-streak-dot { background: #3b9b62; box-shadow: 0 0 0 3px rgba(59, 155, 98, .12); }
+        @media (max-width: 520px) { .dashboard-header-row { gap: 10px; } .dashboard-streak-tag { padding: 7px 9px; font-size: 11px; } }
+        .dashboard-progress h2 { margin: 0 0 18px; text-align: left; font-size: 22px; }
+        .dashboard-radial-wrap { position: relative; z-index: 1; width: min(100%, 440px); aspect-ratio: 1; margin: 0 auto; }
+        .dashboard-radial-wrap.is-focused { z-index: 61; }
+        .dashboard-focus-overlay { position: fixed; inset: 0; z-index: 60; opacity: 0; visibility: hidden; pointer-events: none; background: rgba(255, 255, 255, .035); backdrop-filter: blur(0); -webkit-backdrop-filter: blur(0); transition: opacity 360ms ease, backdrop-filter 360ms ease, -webkit-backdrop-filter 360ms ease, visibility 0s linear 360ms; }
+        .dashboard-focus-overlay.is-visible { opacity: 1; visibility: visible; pointer-events: auto; backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); transition: opacity 360ms ease, backdrop-filter 360ms ease, -webkit-backdrop-filter 360ms ease, visibility 0s; }
+        @media (prefers-reduced-motion: reduce) { .dashboard-focus-overlay, .dashboard-focus-overlay.is-visible { transition-duration: 0s; } }
+        #dashboard-dot-chart { display: block; width: 100%; height: 100%; touch-action: manipulation; }
+        .dashboard-dot-tooltip {
+            position: absolute; z-index: 5; display: none; transform: translate(-50%, calc(-100% - 11px));
+            padding: 6px 10px; border: 1px solid var(--border-subtle); border-radius: 6px;
+            background: var(--bg-primary); color: var(--text-primary); box-shadow: var(--shadow-sm);
+            font-size: 12px; line-height: 1.35; white-space: pre-line; text-align: center; pointer-events: none;
+        }
+        .dashboard-dot-tooltip.is-visible { display: block; }
+        .dashboard-global-rate { width: 100%; margin: 14px 0 0; text-align: left; font-size: clamp(50px, 9vw, 78px); font-weight: 750; line-height: 1; letter-spacing: -.055em; font-variant-numeric: tabular-nums; }
+        .dashboard-global-label { margin: 8px 0 0; text-align: left; color: var(--text-secondary); font-size: 12px; letter-spacing: .09em; text-transform: uppercase; }
+        .page-dashboard .stats-grid .stat-value { color: var(--text-primary); font-weight: 400; }
+        .dashboard-review-card { margin: 0; padding: 22px 24px; }
+        .dashboard-weak-topic-card { margin: 0; padding: 18px 20px; }
+        .dashboard-weak-topic-card h2 { margin: 0; font-size: 16px; }
+        .dashboard-weak-topic-card p { margin: 9px 0 0; color: var(--text-secondary); font-size: 13px; font-weight: 400; line-height: 1.55; }
+        .dashboard-review-card__content { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+        .dashboard-review-card__heading { margin: 0; }
+        .dashboard-review-card__eyebrow { margin: 0 0 5px; color: var(--text-secondary); font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; }
+        .dashboard-review-card__question { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.55; }
+        .dashboard-review-card__topic { display: block; margin: 0; color: var(--text-primary); font-size: 15px; line-height: 1.65; }
+        .dashboard-review-card__subtopic { font-weight: 500; }
+        .dashboard-review-card__parent { padding: 1px 3px; border-radius: 4px; background: var(--bg-secondary); color: var(--text-primary); font-weight: 650; }
+        .dashboard-review-card__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-top: 4px; }
+        .dashboard-review-card .btn:disabled { opacity: .58; cursor: not-allowed; }
+        .dashboard-review-card .form-hint { min-height: 1.25em; margin: 0; }
+        @media (max-width: 760px) {
+            .dashboard-overview { grid-template-columns: 1fr; gap: 0; }
+            .dashboard-radial-wrap { width: min(80vw, 340px); }
+            .dashboard-summary-column .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 18px 0 0; }
+            .dashboard-review-card { margin-top: 14px; }
+        }
+        @media (max-width: 600px) { .dashboard-review-card { padding: 18px 16px; } .dashboard-progress h2 { font-size: 19px; } }
+        .dashboard-global-rate.rate-fluid { background-image: linear-gradient(110deg, var(--fluid-a), var(--fluid-b), var(--fluid-c), var(--fluid-a)); background-size: 240% 100%; background-clip: text; -webkit-background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: dashboard-fluid 6s ease-in-out infinite; }
+        @keyframes dashboard-fluid { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+        @media (prefers-reduced-motion: reduce) { .dashboard-global-rate.rate-fluid { animation: none; } }
+    </style>
 </head>
-<body>
-    
+<body class="page-dashboard">
     {% include 'sidebar.html' %}
 
-    <main style="max-width: 900px; margin: 0 auto; padding: 24px;">
-        <header style="margin-bottom: 24px;">
-            <h1>Início</h1>
-            <p class="meta">Acompanhe seu desempenho e continue estudando</p>
-        </header>
+    <div class="dashboard-focus-overlay" id="dashboard-focus-overlay" aria-hidden="true"></div>
+    <main class="page">
+        <div class="page-inner">
+            <header class="page-header dashboard-header-row">
+                <div>
+                    <h1>Dashboard</h1>
+                    <p class="page-subtitle">Acompanhe seu ritmo de estudos e sua evolução.</p>
+                </div>
+                <div class="dashboard-streak-tag" id="dashboard-streak-tag" aria-live="polite" aria-label="Sequência de estudos">
+                    <span class="dashboard-streak-dot" aria-hidden="true"></span>
+                    <span id="dashboard-streak-label">0 dias seguidos</span>
+                </div>
+            </header>
 
-        <!-- Estatísticas -->
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px;">
-            <div class="card" style="text-align: center;">
-                <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 8px;">Total Resolvido</p>
-                <p style="font-size: 32px; font-weight: 700; margin: 0;" id="stat-total">0</p>
-            </div>
-            <div class="card" style="text-align: center;">
-                <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 8px;">Acertos</p>
-                <p style="font-size: 32px; font-weight: 700; margin: 0; color: var(--color-green);" id="stat-acertos">0</p>
-            </div>
-            <div class="card" style="text-align: center;">
-                <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 8px;">Erros</p>
-                <p style="font-size: 32px; font-weight: 700; margin: 0; color: var(--color-red);" id="stat-erros">0</p>
-            </div>
-            <div class="card" style="text-align: center;">
-                <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 8px;">Taxa de Acerto</p>
-                <p style="font-size: 32px; font-weight: 700; margin: 0;" id="stat-taxa">0%</p>
-            </div>
-        </div>
+            <aside class="dashboard-update-notes" aria-labelledby="dashboard-update-notes-title" hidden>
+                <div class="dashboard-update-notes__head">
+                    <h2 id="dashboard-update-notes-title">Novidades</h2>
+                    <span>O que chegou recentemente</span>
+                </div>
+                <ul class="dashboard-update-notes__list">
+                    <li class="dashboard-update-notes__item">🎯 O banco agora abre em <a href="/questoes">questões não resolvidas</a>.</li>
+                    <li class="dashboard-update-notes__item">📚 Os <a href="/colecoes">cadernos</a> têm quiz de uma questão por vez e até 60 questões.</li>
+                    <li class="dashboard-update-notes__item">🔥 Acompanhe seus dias seguidos de estudo no topo do <a href="/dashboard">Dashboard</a>.</li>
+                    <li class="dashboard-update-notes__item">🧠 Agende a revisão do último subtema para <a href="/dashboard#agenda-sugestao-titulo">daqui a sete dias</a>.</li>
+                </ul>
+            </aside>
 
-        <!-- Atalhos Rápidos -->
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin-bottom: 24px;">
-            <a href="/questoes" class="card" style="text-decoration: none; color: inherit; display: block;">
-                <h3 style="font-size: 16px; margin: 0 0 8px;">📝 Praticar Questões</h3>
-                <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">Acesse o banco de questões e filtre por especialidade</p>
-            </a>
-            <a href="/colecoes" class="card" style="text-decoration: none; color: inherit; display: block;">
-                <h3 style="font-size: 16px; margin: 0 0 8px;">📚 Minhas Coleções</h3>
-                <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">Listas, simulados, cadernos e favoritos</p>
-            </a>
-            <a href="/materiais" class="card" style="text-decoration: none; color: inherit; display: block;">
-                <h3 style="font-size: 16px; margin: 0 0 8px;">📁 Materiais</h3>
-                <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">Biblioteca de arquivos e recursos</p>
-            </a>
-        </div>
+            <div class="dashboard-overview">
+                <section class="dashboard-progress" aria-labelledby="dashboard-progress-title">
+                    <h2 id="dashboard-progress-title">Progresso de estudo</h2>
+                    <div class="dashboard-radial-wrap" id="dashboard-radial-wrap">
+                        <canvas id="dashboard-dot-chart" role="img" tabindex="0" aria-label="Dias de estudo nos últimos 270 dias. Cada ponto representa um dia."></canvas>
+                        <div class="dashboard-dot-tooltip" id="dashboard-dot-tooltip" aria-hidden="true"></div>
+                    </div>
+                    <p class="dashboard-global-rate rate-fluid" id="dashboard-global-rate">0%</p>
+                    <p class="dashboard-global-label">Taxa de acerto global</p>
+                </section>
 
-        <!-- Planejamento de Estudos -->
-        <section class="card">
-            <h2 style="font-size: 18px; margin-bottom: 16px;">Planejamento de Estudos</h2>
-            <form id="agenda-form" onsubmit="adicionarTarefaAgenda(event)" style="display: grid; grid-template-columns: 1fr 180px auto; gap: 12px; align-items: end; margin-bottom: 16px;">
-                <label>
-                    <span style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-secondary);">Tarefa</span>
-                    <input id="agenda-tarefa" maxlength="140" placeholder="Ex.: Revisar anemia megaloblástica" required>
-                </label>
-                <label>
-                    <span style="display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-secondary);">Data</span>
-                    <input id="agenda-data" type="date" required>
-                </label>
-                <button type="submit" class="btn btn-primary" style="font-size: 13px;">Adicionar</button>
-            </form>
-            <div id="agenda-list"></div>
-        </section>
+                <div class="dashboard-summary-column">
+                    <section class="stats-grid" aria-label="Resumo de resolução">
+                        <article class="stat-card">
+                            <p class="stat-label">Total resolvido</p>
+                            <p class="stat-value" id="stat-total">0</p>
+                        </article>
+                        <article class="stat-card">
+                            <p class="stat-label">Acertos</p>
+                            <p class="stat-value good" id="stat-acertos">0</p>
+                        </article>
+                        <span id="stat-taxa" class="sr-only">0%</span>
+                    </section>
 
-        <!-- Admin Link (apenas para davi) -->
-        <div id="admin-link" class="hidden" style="margin-top: 24px; text-align: center;">
-            <a href="/admin" class="btn" style="font-size: 13px;">
-                ⚙️ Painel Administrativo
-            </a>
+                    <section class="card dashboard-review-card" aria-labelledby="agenda-sugestao-titulo">
+                        <div class="dashboard-review-card__content">
+                            <div>
+                                <p class="dashboard-review-card__eyebrow">Sugestão de revisão</p>
+                                <h2 class="dashboard-review-card__heading" id="agenda-sugestao-titulo">Revisar</h2>
+                            </div>
+                            <p class="dashboard-review-card__topic" aria-live="polite">
+                                <span class="dashboard-review-card__subtopic" id="agenda-sugestao-subtema">Buscando subtema…</span>
+                                <span>de</span>
+                                <span class="dashboard-review-card__parent" id="agenda-sugestao-tema">—</span>
+                            </p>
+                            <p class="dashboard-review-card__question" id="agenda-sugestao-texto">Quer agendar a revisão para daqui a sete dias?</p>
+                            <div class="dashboard-review-card__actions">
+                                <button type="button" class="btn btn-primary" id="agenda-sugestao-botao" onclick="agendarRevisaoDashboard()" disabled>Agendar revisão</button>
+                                <p class="form-hint" id="agenda-sugestao-status" aria-live="polite"></p>
+                            </div>
+                        </div>
+                    </section>
+                    <section class="card dashboard-weak-topic-card" aria-labelledby="dashboard-weak-topic-title">
+                        <h2 id="dashboard-weak-topic-title">Dificuldades</h2>
+                        <p id="dashboard-weak-topic-text" aria-live="polite">Analisando questões respondidas…</p>
+                    </section>
+                </div>
+            </div>
+
+            <p id="admin-link" class="hidden">
+                <a href="/admin" class="btn">Abrir painel administrativo</a>
+            </p>
         </div>
     </main>
 
-    <script src="/static/app.js?v=3"></script>
+    <script src="/static/app.js?v=20261229-23"></script>
     <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            // Mostrar link admin apenas para davi
-            if (currentUser === 'davi') {
-                document.getElementById('admin-link').classList.remove('hidden');
+    (() => {
+        'use strict';
+        const DAYS = 270;
+        const RINGS = [
+            { r: .10, count: 6 }, { r: .19, count: 12 }, { r: .28, count: 18 },
+            { r: .38, count: 24 }, { r: .48, count: 28, primary: true },
+            { r: .58, count: 30 }, { r: .68, count: 32 }, { r: .78, count: 36 },
+            { r: .88, count: 40 }, { r: .98, count: 44 }
+        ];
+        const canvas = document.getElementById('dashboard-dot-chart');
+        const wrap = document.getElementById('dashboard-radial-wrap');
+        const tip = document.getElementById('dashboard-dot-tooltip');
+        const rateEl = document.getElementById('dashboard-global-rate');
+        const streakTag = document.getElementById('dashboard-streak-tag');
+        const streakLabel = document.getElementById('dashboard-streak-label');
+        const focusOverlay = document.getElementById('dashboard-focus-overlay');
+        if (!canvas || !wrap || !tip || !rateEl || !focusOverlay) return;
+
+        let points = [];
+        let selected = -1;
+        let impulse = null;
+        let animationFrame = 0;
+        let resizeObserver;
+
+        function localDayKey(date) {
+            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        }
+        function dateLabel(date) {
+            return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}`;
+        }
+        function buildDailyData() {
+            const byDay = new Map();
+            const add = (timestamp, correct) => {
+                const ts = Number(timestamp);
+                if (!Number.isFinite(ts) || ts <= 0) return;
+                const key = localDayKey(new Date(ts));
+                const item = byDay.get(key) || { total: 0, correct: 0 };
+                item.total += 1;
+                if (correct) item.correct += 1;
+                byDay.set(key, item);
+            };
+
+            const latestAttempt = new Map();
+            (typeof tentativasUsuario !== 'undefined' && Array.isArray(tentativasUsuario) ? tentativasUsuario : []).forEach(item => {
+                if (!item) return;
+                add(item.timestamp, item.acertou);
+                const id = String(item.id);
+                const ts = Number(item.timestamp);
+                if (Number.isFinite(ts) && (!latestAttempt.has(id) || ts > latestAttempt.get(id))) latestAttempt.set(id, ts);
+            });
+            Object.entries(typeof progressoUsuario !== 'undefined' ? progressoUsuario : {}).forEach(([id, item]) => {
+                if (!item) return;
+                const ts = Number(item.timestamp);
+                const matchingAttempt = latestAttempt.get(String(id));
+                if (matchingAttempt != null && Math.abs(matchingAttempt - ts) <= 5000) return;
+                add(ts, item.acertou);
+            });
+
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const days = [];
+            for (let offset = DAYS - 1; offset >= 0; offset--) {
+                const date = new Date(today);
+                date.setDate(today.getDate() - offset);
+                const stats = byDay.get(localDayKey(date)) || { total: 0, correct: 0 };
+                days.push({ date, label: dateLabel(date), total: stats.total, correct: stats.correct,
+                    accuracy: stats.total ? Math.round(stats.correct / stats.total * 100) : null });
             }
+            return days;
+        }
+
+        function overallRate(days) {
+            const total = days.reduce((sum, day) => sum + day.total, 0);
+            const correct = days.reduce((sum, day) => sum + day.correct, 0);
+            return total ? Math.round(correct / total * 100) : 0;
+        }
+        function currentStudyStreak(days) {
+            if (!days.length) return 0;
+            const lastIndex = days.length - 1;
+            // A streak remains alive during today if the user studied yesterday.
+            let index = days[lastIndex].total > 0 ? lastIndex : lastIndex - 1;
+            if (index < 0 || days[index].total === 0) return 0;
+            let count = 0;
+            while (index >= 0 && days[index].total > 0) { count++; index--; }
+            return count;
+        }
+        function updateStreak(days) {
+            if (!streakTag || !streakLabel) return;
+            const count = currentStudyStreak(days);
+            streakLabel.textContent = count === 1 ? '1 dia seguido' : `${count} dias seguidos`;
+            streakTag.classList.toggle('is-active', count > 0);
+        }
+        function gradientFor(rate) {
+            let colors;
+            if (rate >= 75) colors = ['#76b77b', '#286f45', '#4a9b63'];
+            else if (rate >= 50) colors = ['#d94b3d', '#e79336', '#f0c94e'];
+            else colors = ['#e34c42', '#8f211e', '#181716'];
+            rateEl.style.setProperty('--fluid-a', colors[0]);
+            rateEl.style.setProperty('--fluid-b', colors[1]);
+            rateEl.style.setProperty('--fluid-c', colors[2]);
+        }
+        function render() {
+            const days = buildDailyData();
+            updateStreak(days);
+            const statsRate = document.getElementById('stat-taxa')?.textContent;
+            const rate = statsRate && /^\d+%$/.test(statsRate) ? Number.parseInt(statsRate, 10) : overallRate(days);
+            rateEl.textContent = `${rate}%`;
+            gradientFor(rate);
+
+            const rect = canvas.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.round(rect.width * dpr);
+            canvas.height = Math.round(rect.height * dpr);
+            const cx = rect.width / 2, cy = rect.height / 2;
+            const maxRadius = Math.min(rect.width, rect.height) * .46;
+            const scale = Math.min(rect.width, rect.height) / 260;
+            points = [];
+            let dayIndex = 0;
+
+            RINGS.forEach(ring => {
+                for (let i = 0; i < ring.count && dayIndex < days.length; i++, dayIndex++) {
+                    const angle = ((i / ring.count) * 360 - 90) * Math.PI / 180;
+                    const radius = ring.r * maxRadius;
+                    const day = days[dayIndex];
+                    const studied = day.total > 0;
+                    // Só dois estados: estudou = preto maior; sem estudo = cinza menor.
+                    const pointRadius = (studied ? 2.15 : 1.2) * scale;
+                    points.push({ baseX: cx + Math.cos(angle) * radius, baseY: cy + Math.sin(angle) * radius,
+                        x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius,
+                        unitX: Math.cos(angle), unitY: Math.sin(angle), idlePhase: ring.r * 2.4 + angle * .18,
+                        radius: pointRadius, day, studied });
+                }
+            });
+            drawFrame();
+        }
+        function easedProgress(value) {
+            const t = Math.max(0, Math.min(1, value));
+            return t * t * (3 - 2 * t);
+        }
+        function impulseLevel(item, now) {
+            if (!item) return 0;
+            if (item.releaseAt != null) {
+                const progress = Math.max(0, Math.min(1, (now - item.releaseAt) / 360));
+                return item.releaseStrength * (1 - easedProgress(progress));
+            }
+            return easedProgress((now - item.started) / 280);
+        }
+        function drawFrame() {
+            const rect = canvas.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+            const dpr = window.devicePixelRatio || 1;
+            const ctx = canvas.getContext('2d');
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, rect.width, rect.height);
+            const scale = Math.min(rect.width, rect.height) / 260;
+            const now = performance.now();
+            const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            let animateImpulse = false;
+            let impulseStrength = impulseLevel(impulse, now);
+            if (impulse) {
+                animateImpulse = impulse.releaseAt == null
+                    ? now - impulse.started < 280
+                    : impulseStrength > .001;
+                if (impulse.releaseAt != null && !animateImpulse) {
+                    impulse = null;
+                    impulseStrength = 0;
+                }
+            }
+            if (reducedMotion) {
+                animateImpulse = false;
+                if (impulse?.releaseAt != null) { impulse = null; impulseStrength = 0; }
+                else if (impulse) impulseStrength = 1;
+            }
+
+            points.forEach(point => {
+                // Ondulação radial discreta: anéis respiram juntos, sem alterar os dois estados.
+                const idleOffset = reducedMotion ? 0 : Math.sin(now * .00072 + point.idlePhase) * 1.25 * scale;
+                let dx = point.unitX * idleOffset, dy = point.unitY * idleOffset;
+                if (impulse && impulseStrength > 0) {
+                    const vx = point.baseX - impulse.x, vy = point.baseY - impulse.y;
+                    const distance = Math.hypot(vx, vy);
+                    if (distance > 0.01) {
+                        const reach = Math.min(rect.width, rect.height) * .55;
+                        const force = Math.exp(-distance / (reach * .48)) * 7 * scale * impulseStrength;
+                        dx += vx / distance * force;
+                        dy += vy / distance * force;
+                    }
+                }
+                point.x = point.baseX + dx;
+                point.y = point.baseY + dy;
+                ctx.beginPath();
+                ctx.arc(point.x, point.y, point.radius, 0, Math.PI * 2);
+                ctx.fillStyle = point.studied ? '#111111' : '#8a8884';
+                ctx.fill();
+            });
+            if (!reducedMotion || animateImpulse) {
+                cancelAnimationFrame(animationFrame);
+                animationFrame = requestAnimationFrame(drawFrame);
+            }
+        }
+        function getPointIndex(event) {
+            const rect = canvas.getBoundingClientRect();
+            const x = event.clientX - rect.left, y = event.clientY - rect.top;
+            let hit = -1, minDistance = Infinity;
+            points.forEach((point, index) => {
+                const distance = Math.hypot(x - point.x, y - point.y);
+                const hitRadius = Math.max(8, point.radius * 2.2);
+                if (distance <= hitRadius && distance < minDistance) { hit = index; minDistance = distance; }
+            });
+            return hit;
+        }
+        function showTip(index) {
+            if (index < 0 || !points[index]) { tip.classList.remove('is-visible'); tip.setAttribute('aria-hidden', 'true'); return; }
+            const point = points[index];
+            const rect = canvas.getBoundingClientRect();
+            tip.textContent = `${point.day.label}\n${point.day.accuracy == null ? '—' : `${point.day.accuracy}%`}`;
+            tip.style.left = `${point.x}px`;
+            tip.style.top = `${point.y}px`;
+            tip.classList.add('is-visible');
+            tip.setAttribute('aria-hidden', 'false');
+        }
+        canvas.addEventListener('pointermove', event => {
+            const index = getPointIndex(event);
+            canvas.style.cursor = index >= 0 ? 'pointer' : 'default';
         });
+        canvas.addEventListener('click', event => {
+            const index= getPointIndex(event);
+            if (index < 0) return;
+            selected = index;
+            wrap.classList.add('is-focused');
+            focusOverlay.classList.add('is-visible');
+            impulse = { x: points[index].baseX, y: points[index].baseY, started: performance.now(), releaseAt: null, releaseStrength: 0 };
+            drawFrame();
+            showTip(index);
+        });
+        focusOverlay.addEventListener('click', () => {
+            selected = -1;
+            wrap.classList.remove('is-focused');
+            focusOverlay.classList.remove('is-visible');
+            if (impulse) {
+                impulse.releaseStrength = impulseLevel(impulse, performance.now());
+                impulse.releaseAt = performance.now();
+            }
+            drawFrame();
+            showTip(-1);
+        });
+        canvas.addEventListener('keydown', event => {
+            if (event.key === 'Escape') { selected = -1; showTip(-1); }
+        });
+        window.respAtualizarDashboardProgresso = render;
+        window.addEventListener('DOMContentLoaded', render, { once: true });
+        if ('ResizeObserver' in window) {
+            resizeObserver = new ResizeObserver(render);
+            resizeObserver.observe(wrap);
+        } else window.addEventListener('resize', render, { passive: true });
+    })();
     </script>
 </body>
 </html>

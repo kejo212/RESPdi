@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>RESPdi — Dashboard Progresso</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #2c2c2b;
+      --muted: #7d7a75;
+      --paper: #fff;
+      --accent: #ed8936;
+      --badge-bg: #f2f1ef;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body {
+      margin: 0;
+      min-height: 100svh;
+      overflow-x: hidden;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    main {
+      min-height: 100svh;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 24px 20px 32px;
+    }
+
+    .header {
+      width: 100%;
+      max-width: 480px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 24px;
+    }
+
+    .title {
+      font-size: clamp(22px, 3.5vw, 28px);
+      font-weight: 700;
+      margin: 0;
+      letter-spacing: -0.02em;
+    }
+
+    .toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .visual {
+      width: min(85vw, 48vh, 440px);
+      aspect-ratio: 1;
+      flex: 0 0 auto;
+      position: relative;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: var(--badge-bg);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 11px;
+      color: var(--ink);
+      opacity: 0;
+      transition: opacity 0.15s ease;
+      white-space: nowrap;
+    }
+    .tooltip.visible { opacity: 1; }
+
+    .summary {
+      margin-top: 20px;
+      text-align: center;
+      width: 100%;
+      max-width: 440px;
+    }
+
+    .rate {
+      display: inline-block;
+      margin: 4px 0 0;
+      font-size: clamp(40px, 11vw, 72px);
+      line-height: .96;
+      font-weight: 800;
+      letter-spacing: -.05em;
+      font-variant-numeric: tabular-nums;
+      color: #d88927;
+      background-image: linear-gradient(115deg, var(--fluid-a), var(--fluid-b), var(--fluid-c), var(--fluid-a));
+      background-size: 240% 100%;
+      background-clip: text;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: liquid 6s ease-in-out infinite;
+    }
+
+    .caption {
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.4;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+
+    @keyframes liquid {
+      0%, 100% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+    }
+
+    @media (max-width: 480px) {
+      main { padding: 16px 12px 24px; }
+      .header { margin-bottom: 16px; padding: 0 4px; }
+      .visual { width: min(85vw, 42vh, 340px); }
+      .summary { margin-top: 14px; }
+      .rate { font-size: clamp(32px, 12vw, 56px); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .rate { animation: none; }
+      .tooltip { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main aria-label="Dashboard de progresso">
+    <header class="header">
+      <h1 class="title">Dashboard</h1>
+      <div class="toggle" aria-label="Alternar visualização">
+        <span>Visualizar como grid</span>
+      </div>
+    </header>
+
+    <div class="visual">
+      <canvas id="dotChart" role="img" aria-label="Matriz circular de pontos dos dias de estudo"></canvas>
+      <div class="tooltip" id="tooltip">
+        <div class="dot-date" id="dotDate"></div>
+        <div class="dot-accuracy" id="dotAccuracy"></div>
+      </div>
+    </div>
+
+    <section class="summary" aria-label="Taxa de acerta global">
+      <p class="rate" id="rate">68%</p>
+      <p class="caption">Taxa de acerto global</p>
+    </section>
+  </main>
+
+  <script>
+    // =========================
+    // Configuração de exemplo
+    // =========================
+    const TOTAL_DAYS = 120;      // total de dias no período
+    const ACCURACY_RATE = 68;    // taxa de acerto global (mostrada no card)
+    const TODAY_STUDIED = true;  // se hoje o usuário estudou
+
+    // Gera rótulos de data para cada dia (ex: 01/12, 02/12, ... 31/12 + janeiro)
+    // Aqui cobrimos 120 dias começando em 01/12
+    const dayLabels = [];
+    const baseDate = new Date(2026, 11, 1); // 1º de dezembro de 2026
+    for (let i = 0; i < TOTAL_DAYS; i++) {
+      const d = new Date(baseDate);
+      d.setDate(baseDate.getDate() + i);
+      const day = String(d.getDate()).padStart(2, '0');
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      dayLabels.push(`${day}/${month}`);
+    }
+
+    /* =========================
+       Desenho do gráfico radial
+       ========================= */
+    function drawRadialDotChart() {
+      const canvas = document.getElementById('dotChart');
+      if (!canvas) return;
+
+      const ctx = canvas.getContext('2d');
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const width = rect.width;
+      const height = rect.height;
+      if (!width || !height) return;
+
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const cx = width / 2;
+      const cy = height / 2;
+      const maxRadius = Math.min(width, height) * 0.46;
+      const scale = Math.min(width, height) / 260;
+
+      // 10 anéis concêntricos com micro-pontos uniformes
+      const rings = [
+        { r: 0.10, count: 6,  dotRadius: 0.85 * scale, alpha: 0.75 },
+        { r: 0.19, count: 12, dotRadius: 0.90 * scale, alpha: 0.80 },
+        { r: 0.28, count: 18, dotRadius: 0.92 * scale, alpha: 0.84 },
+        { r: 0.38, count: 24, dotRadius: 0.94 * scale, alpha: 0.86 },
+        { r: 0.48, count: 28, dotRadius: 2.70 * scale },   // anel principal (completo agora)
+        { r: 0.58, count: 30, dotRadius: 0.95 * scale, alpha: 0.88 },
+        { r: 0.68, count: 32, dotRadius: 0.95 * scale, alpha: 0.88 },
+        { r: 0.78, count: 36, dotRadius: 0.95 * scale, alpha: 0.88 },
+        { r: 0.88, count: 40, dotRadius: 0.95 * scale, alpha: 0.86 },
+        { r: 0.98, count: 44, dotRadius: 0.90 * scale, alpha: 0.80 }
+      ];
+
+      // Desenha todos os anéis
+      rings.forEach((ring) => {
+        const radius = ring.r * maxRadius;
+        for (let i = 0; i < ring.count; i++) {
+          const angleDeg = (i / ring.count) * 360 - 90;
+          const angleRad = (angleDeg * Math.PI) / 180;
+          const x = cx + Math.cos(angleRad) * radius;
+          const y = cy + Math.sin(angleRad) * radius;
+          ctx.beginPath();
+          ctx.arc(x, y, ring.dotRadius, 0, Math.PI * 2);
+          ctx.fillStyle = i < 28 && ring.r === 0.48 ? '#0b0b0b' : `rgba(30, 30, 30, ${ring.alpha})`;
+          ctx.fill();
+        }
+      });
+    }
+
+    // =========================
+    // Lógica de interação (hover + click)
+    // =========================
+    let hoverDot = null;
+    let clickDot = null;
+
+    function setupDotInteractions(dotElements) {
+      dotElements.forEach((circle, idx) => {
+        const dayIdx = idx; // cada círculo = um dia, na ordem de desenho
+        const label = dayLabels[dayIdx];
+
+        // Hover: crescer levemente
+        circle.addEventListener('mouseover', (e) => {
+          if (hoverDot === circle) return;
+          if (hoverDot) hoverDot.style.transition = 'none';
+          hoverDot = circle;
+          circle.setAttribute('r', circle.getAttribute('r') * 1.35);
+        });
+
+        circle.addEventListener('mouseout', (e) => {
+          if (hoverDot === circle) {
+            hoverDot = null;
+            circle.style.transition = '';
+            circle.setAttribute('r', (Number(circle.getAttribute('r')) / 1.35).toString());
+          }
+        });
+
+        // Click: mostrar tooltip com dia e taxa
+        circle.addEventListener('click', (e) => {
+          e.stopPropagation();
+          clickDot = circle;
+          showTooltip(label, ACCURACY_RATE);
+        });
+      });
+    }
+
+    function showTooltip(date, rate) {
+      const tooltip = document.getElementById('tooltip');
+      const dotDate = document.getElementById('dotDate');
+      const dotAccuracy = document.getElementById('dotAccuracy');
+
+      dotDate.textContent = date;
+      dotAccuracy.textContent = `${Math.round(rate)}%`;
+      tooltip.classList.add('visible');
+
+      // Posicionar tooltip próximo ao cursor no clique
+      // (para simplificar, posicionamos no centro do canvas)
+      const rect = canvas.getBoundingClientRect();
+      tooltip.style.left = `${rect.width / 2 + rect.left}px`;
+      tooltip.style.top = `${rect.height / 2 + rect.top}px`;
+    }
+
+    // Esconder tooltip ao clicar fora
+    document.addEventListener('click', (e) => {
+      const tooltip = document.getElementById('tooltip');
+      if (!e.target.closest('#tooltip') && !e.target.closest('#dotChart')) {
+        tooltip.classList.remove('visible');
+      }
+    });
+
+    // =========================
+    // Inicialização
+    // =========================
+    function drawDotsCircular() {
+      const svg = document.getElementById('dotsSvg');
+      if (svg) {
+        // Este bloco é mantido para compatibilidade caso alguém use o SVG antigo
+        svg.innerHTML = '';
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      drawRadialDotChart();
+
+      // Cria os círculos SVG e adiciona eventos
+      const canvas = document.getElementById('dotChart');
+      const rect = canvas.getBoundingClientRect();
+      const view = 280;
+      const centerX = view / 2;
+      const centerY = view / 2;
+      const minRingR = 24;
+      const ringSpacing = 14;
+      const minDotSize = 8;
+
+      const circles = [];
+      let remaining = TOTAL_DAYS - 1; // menos o centro
+
+      // Centro = hoje
+      const centerCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      centerCircle.setAttribute('cx', centerX);
+      centerCircle.setAttribute('cy', centerY);
+      centerCircle.setAttribute('r', 9);
+      centerCircle.classList.add('dot', 'today', 'studied');
+      canvas.appendChild(centerCircle);
+
+      // Anéis
+      let ring = 1;
+      while (remaining > 0) {
+        const ringR = minRingR + ring * ringSpacing;
+        const circumference = 2 * Math.PI * ringR;
+        const maxCount = Math.floor(circumference / minDotSize);
+        const ringCount = Math.min(maxCount, remaining);
+        const spacing = 2 * Math.PI / ringCount;
+
+        for (let j = 0; j < ringCount; j++) {
+          const angle = j * spacing;
+          const cx2 = centerX + ringR * Math.cos(angle);
+          const cy2 = centerY + ringR * Math.sin(angle);
+          const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          circle.setAttribute('cx', cx2);
+          circle.setAttribute('cy', cy2);
+          circle.setAttribute('r', 7);
+          circle.classList.add('dot');
+          // Alternar estudado/cinza conforme índice
+          if (j < remaining - (ringCount - 1)) circle.classList.add('studied');
+          else circle.classList.add('not-studied');
+          canvas.appendChild(circle);
+          circles.push(circle);
+        }
+
+        remaining -= ringCount;
+        ring++;
+      }
+
+      // Configura interações
+      setupDotInteractions(circles);
+    }
+
+    // Aplica gradiente fluido na taxa
+    function applyRate(rate) {
+      const safeRate = Math.max(0, Math.min(100, Number(rate) || 0));
+      const element = document.getElementById('rate');
+      element.textContent = `${Math.round(safeRate)}%`;
+
+      if (safeRate >= 75) {
+        element.style.setProperty('--fluid-a', '#75b77a');
+        element.style.setProperty('--fluid-b', '#287044');
+        element.style.setProperty('--fluid-c', '#4a9b63');
+      } else if (safeRate >= 50) {
+        element.style.setProperty('--fluid-a', '#f0c94e');
+        element.style.setProperty('--fluid-b', '#e79336');
+        element.style.setProperty('--fluid-c', '#d94b3d');
+      } else {
+        element.style.setProperty('--fluid-a', '#e34c42');
+        element.style.setProperty('--fluid-b', '#8f211e');
+        element.style.setProperty('--fluid-c', '#181716');
+      }
+    }
+
+    window.addEventListener('load', () => {
+      drawRadialDotChart();
+      applyRate(ACCURACY_RATE);
+      // Pequeno delay para o DOM ficar estável antes de criar os circles
+      setTimeout(drawDotsCircular, 100);
+    });
+    window.addEventListener('resize', () => drawRadialDotChart());
+  </script>
+</body>
+</html>
