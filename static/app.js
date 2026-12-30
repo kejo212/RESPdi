@@ -1122,11 +1122,12 @@ function inicializarQuestaoCompartilhada() {
     const questaoId = pathParts[pathParts.length - 1] || new URLSearchParams(window.location.search).get('qid');
 
     // Configura links de login/cadastro com parâmetro next para voltar à questão
+    // A página de login está em / (root), renderizada a partir de login.html -> index.html
     const loginLink = document.getElementById('questao-login-link');
     const registerLink = document.getElementById('questao-register-link');
     const backUrl = `/q/${encodeURIComponent(questaoId)}`;
-    if (loginLink) loginLink.href = `/login?next=${encodeURIComponent(backUrl)}`;
-    if (registerLink) registerLink.href = `/login?next=${encodeURIComponent(backUrl)}&register=1`;
+    if (loginLink) loginLink.href = `/?next=${encodeURIComponent(backUrl)}`;
+    if (registerLink) registerLink.href = `/?next=${encodeURIComponent(backUrl)}&register=1`;
 
     const loginEl = document.getElementById('questao-shared-login');
     const contentEl = document.getElementById('questao-shared-content');
