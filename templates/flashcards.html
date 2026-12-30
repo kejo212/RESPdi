@@ -29,20 +29,6 @@
                 <p class="page-subtitle">Repetição espaçada no estilo Anki: você revê o que está prestes a esquecer.</p>
             </header>
 
-            <section class="card" aria-labelledby="flashcards-import-title">
-                <div class="section-heading">
-                    <div>
-                        <h2 id="flashcards-import-title">Importar flashcards (formato Anki)</h2>
-                        <p>Envie um arquivo CSV ou HTML exportado do Anki. Cada linha vira um card com frente e verso.</p>
-                    </div>
-                    <div class="flashcards-import-actions">
-                        <input type="file" id="flashcards-import-file" accept=".csv,.html,.txt" aria-label="Selecionar arquivo de flashcards">
-                        <button type="button" class="btn btn-primary" onclick="flashcardsImportarArquivo()" id="flashcards-import-btn" disabled>Importar</button>
-                    </div>
-                    <p id="flashcards-import-aviso" class="flashcards-import-aviso hidden">O CSV deve ter colunas: <code>Frente</code> e <code>Verso</code> (ou <code>Front</code>/<code>Back</code>). Opcional: <code>Tags</code> e <code>Deck</code>.</p>
-                </div>
-            </section>
-
             <section class="card" aria-labelledby="flashcards-revisao-title" id="flashcards-revisao-section" hidden>
                 <div class="section-heading">
                     <div>
@@ -93,6 +79,6 @@
         </div>
     </main>
 
-    <script src="/static/app.js?v=20261229-33"></script>
+    <script src="/static/app.js?v=20261229-34"></script>
 </body>
 </html>

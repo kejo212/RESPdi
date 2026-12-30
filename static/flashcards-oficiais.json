@@ -1,0 +1,27 @@
+{
+  "versao": 1,
+  "atualizadoEm": 0,
+  "cards": [
+    {
+      "id": "card-001",
+      "frente": "Qual é o valor de pressão arterial considerado normal em adultos?",
+      "verso": "Menos de 120/80 mmHg.",
+      "tags": ["cardiologia", "semeiotica"],
+      "deck": "Clínica Médica"
+    },
+    {
+      "id": "card-002",
+      "frente": "Qual é a causa mais comum de pneumonia adquirida na comunidade?",
+      "verso": "Streptococcus pneumoniae.",
+      "tags": ["infectologia", "pulmonar"],
+      "deck": "Clínica Médica"
+    },
+    {
+      "id": "card-003",
+      "frente": "Qual é o exame de escolha para suspeita de colecistite aguda?",
+      "verso": "Ultrassonografia abdominal.",
+      "tags": ["cirurgia", "imagem"],
+      "deck": "Cirurgia"
+    }
+  ]
+}

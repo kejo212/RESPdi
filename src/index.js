@@ -733,6 +733,7 @@ const CAMPOS_SYNC_LEVE = [
   "avatar",
   "rankingParticipar",
   "flashcards",
+  "flashcardsProgresso",
 ];
 
 // A foto de perfil trafega como data URL pequena (redimensionada no cliente)

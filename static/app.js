@@ -20,6 +20,8 @@ let fonteLeitorUsuario = 16;
 let avatarUsuario = '';
 let rankingParticiparUsuario = false;
 let flashcardsUsuario = [];
+let flashcardsProgressoUsuario = {};
+let flashcardsOficiais = [];
 let temporizadorSimulado = null;
 
 // O cache local mostra o último estado conhecido na hora e é revalidado em
@@ -28,10 +30,10 @@ const RESP_USER_DATA_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
 const RESP_USER_DATA_DEFAULTS = {
     progresso: {}, cadernos: [], historico: [], listas: [], simulados: [],
     favoritos: [], tentativas: [], anotacoes: [], agenda: [], leitorConcluido: false,
-    avatar: '', rankingParticipar: false, flashcards: []
+    avatar: '', rankingParticipar: false, flashcards: [], flashcardsProgresso: {}
 };
 const RESP_USER_DATA_CAMPOS_LEVES = [
-    'progresso', 'tentativas', 'historico', 'agenda', 'anotacoes', 'leitorConcluido', 'favoritos', 'avatar', 'rankingParticipar', 'flashcards'
+    'progresso', 'tentativas', 'historico', 'agenda', 'anotacoes', 'leitorConcluido', 'favoritos', 'avatar', 'rankingParticipar', 'flashcards', 'flashcardsProgresso'
 ];
 let respSyncCompletoCarregado = false;
 let respSyncCompletoPromise = null;
@@ -182,6 +184,7 @@ function respAplicarDadosUsuario(data, campos) {
     if (deveAplicar('avatar')) avatarUsuario = respNormalizarAvatar(dados.avatar);
     if (deveAplicar('rankingParticipar')) rankingParticiparUsuario = Boolean(dados.rankingParticipar);
     if (deveAplicar('flashcards')) flashcardsUsuario = Array.isArray(dados.flashcards) ? dados.flashcards : [];
+    if (deveAplicar('flashcardsProgresso')) flashcardsProgressoUsuario = dados.flashcardsProgresso && typeof dados.flashcardsProgresso === 'object' ? dados.flashcardsProgresso : {};
 }
 
 const RESP_AVATAR_MAX_CHARS = 400000;
@@ -1572,6 +1575,8 @@ window.addEventListener('pageshow', evento => {
 
 // ==========================================
 // FLASHCARDS — repetição espaçada (estilo Anki / SM-2)
+// Cards oficiais definidos pelo admin (static/flashcards-oficiais.json).
+// Cada aluno tem seu próprio progresso individual salvo no Firebase.
 // ==========================================
 
 let flashcardSessao = {
@@ -1582,7 +1587,7 @@ let flashcardSessao = {
 };
 
 /* Algoritmo SM-2 (base do Anki).
-   qualidade: 0=novo, 1=difícil, 2=bom, 3=fácil */
+   qualidade: 0=novo (errou), 1=difícil, 2=bom, 3=fácil */
 function flashcardsSM2(card, qualidade) {
     const agora = Date.now();
     const umDia = 86400000;
@@ -1603,7 +1608,6 @@ function flashcardsSM2(card, qualidade) {
     }
 
     return {
-        ...card,
         repeticao,
         intervalo,
         fator: Math.round(fator * 100) / 100,
@@ -1614,23 +1618,27 @@ function flashcardsSM2(card, qualidade) {
     };
 }
 
-function flashcardsNovoCard(frente, verso, tags = '', deck = 'Padrão') {
-    const agora = Date.now();
+function flashcardsNovoEstado() {
     return {
-        id: String(Date.now()) + String(Math.random()).slice(2, 7),
-        frente: String(frente || '').trim(),
-        verso: String(verso || '').trim(),
-        tags: String(tags || '').trim(),
-        deck: String(deck || 'Padrão').trim(),
         repeticao: 0,
         intervalo: 1,
         fator: 2.5,
-        proximaRevisao: agora, // devido imediatamente na primeira vez
+        proximaRevisao: Date.now(),
         ultimaRevisao: 0,
         totalRevisoes: 0,
         acertos: 0,
-        criadoEm: agora,
     };
+}
+
+function flashcardsMesclarOficiaisComProgresso(oficiais, progresso) {
+    return oficiais.map(c => ({
+        id: c.id,
+        frente: c.frente,
+        verso: c.verso,
+        tags: c.tags || '',
+        deck: c.deck || 'Padrão',
+        ...(progresso[c.id] || flashcardsNovoEstado()),
+    }));
 }
 
 function flashcardsCardsDevidos(cards) {
@@ -1638,13 +1646,27 @@ function flashcardsCardsDevidos(cards) {
     return cards.filter(c => c.proximaRevisao <= agora).sort((a, b) => a.proximaRevisao - b.proximaRevisao);
 }
 
-function flashcardsSincronizar() {
+async function flashcardsCarregarOficiais() {
+    try {
+        const resposta = await fetch('/static/flashcards-oficiais.json', { cache: 'no-store' });
+        if (!resposta.ok) throw new Error('Não foi possível carregar os flashcards oficiais.');
+        const dados = await resposta.json();
+        if (!dados || !Array.isArray(dados.cards)) throw new Error('Formato de flashcards inválido.');
+        flashcardsOficiais = dados.cards;
+    } catch (e) {
+        console.error('flashcardsCarregarOficiais', e);
+        flashcardsOficiais = [];
+    }
+}
+
+function flashcardsSincronizarProgresso() {
     if (currentUser === 'visitante') return Promise.resolve(true);
-    return syncDB('flashcards', flashcardsUsuario);
+    return syncDB('flashcardsProgresso', flashcardsProgressoUsuario);
 }
 
 function flashcardsCarregarDaSessao() {
-    const sessao = flashcardsCardsDevidos(flashcardsUsuario);
+    const cards = flashcardsMesclarOficiaisComProgresso(flashcardsOficiais, flashcardsProgressoUsuario);
+    const sessao = flashcardsCardsDevidos(cards);
     flashcardSessao.cards = sessao;
     flashcardSessao.indice = 0;
     flashcardSessao.virado = false;
@@ -1661,7 +1683,7 @@ function flashcardsCarregarDaSessao() {
     if (secao) secao.hidden = false;
     if (secaoEstat) secaoEstat.hidden = false;
 
-    flashcardsAtualizarEstatisticas();
+    flashcardsAtualizarEstatisticas(cards);
 
     if (sessao.length === 0) {
         if (secaoVazio) secaoVazio.hidden = false;
@@ -1721,20 +1743,17 @@ function flashcardsAvaliar(qualidade) {
     const card = flashcardSessao.cards[flashcardSessao.indice];
     if (!card) return;
 
-    const idx = flashcardsUsuario.findIndex(c => c.id === card.id);
     const atualizado = flashcardsSM2(card, qualidade);
-
-    if (idx >= 0) flashcardsUsuario[idx] = atualizado;
-    else flashcardsUsuario.push(atualizado);
+    flashcardsProgressoUsuario[card.id] = atualizado;
 
     flashcardSessao.indice += 1;
     flashcardSessao.virado = false;
 
-    // Persiste imediatamente
-    flashcardsSincronizar();
+    // Persiste imediatamente o progresso individual
+    flashcardsSincronizarProgresso();
 
     flashcardsMostrarCardAtual();
-    flashcardsAtualizarEstatisticas();
+    flashcardsAtualizarEstatisticas(flashcardsMesclarOficiaisComProgresso(flashcardsOficiais, flashcardsProgressoUsuario));
 }
 
 function flashcardsResetarSessao() {
@@ -1746,11 +1765,12 @@ function flashcardsMostrarTodos() {
     const cardsEl = document.getElementById('flashcards-cards');
     const secaoVazio = document.getElementById('flashcards-vazio');
     if (!cardsEl) return;
-    if (flashcardsUsuario.length === 0) {
-        cardsEl.innerHTML = '<div class="flashcards-vazio"><p>Nenhum card importado ainda.</p></div>';
+    const cards = flashcardsMesclarOficiaisComProgresso(flashcardsOficiais, flashcardsProgressoUsuario);
+    if (cards.length === 0) {
+        cardsEl.innerHTML = '<div class="flashcards-vazio"><p>Nenhum flashcard disponível.</p></div>';
         return;
     }
-    const html = flashcardsUsuario.map(c => `
+    const html = cards.map(c => `
         <div class="flashcard-card" style="cursor:default;" onclick="event.stopPropagation()">
             <div class="flashcard-frente">${textoSeguro(c.frente)}</div>
             <div class="flashcard-verso visivel">${textoSeguro(c.verso)}</div>
@@ -1761,11 +1781,13 @@ function flashcardsMostrarTodos() {
     if (secaoVazio) secaoVazio.hidden = true;
 }
 
-function flashcardsAtualizarEstatisticas() {
-    const total = flashcardsUsuario.length;
-    const devidos = flashcardsCardsDevidos(flashcardsUsuario).length;
-    const aprendidos = flashcardsUsuario.filter(c => c.repeticao >= 1).length;
-    const reten = total > 0 ? Math.round((flashcardsUsuario.reduce((s, c) => s + (c.acertos || 0), 0) / Math.max(total, 1)) * 100) : 0;
+function flashcardsAtualizarEstatisticas(cards) {
+    const total = cards.length;
+    const devidos = flashcardsCardsDevidos(cards).length;
+    const aprendidos = cards.filter(c => c.repeticao >= 1).length;
+    const totalAcertos = cards.reduce((s, c) => s + (c.acertos || 0), 0);
+    const totalRevisoes = cards.reduce((s, c) => s + (c.totalRevisoes || 0), 0);
+    const reten = totalRevisoes > 0 ? Math.round((totalAcertos / totalRevisoes) * 100) : 0;
 
     const elTotal = document.getElementById('flashcards-stat-total');
     const elDevidos = document.getElementById('flashcards-stat-devidos');
@@ -1778,107 +1800,16 @@ function flashcardsAtualizarEstatisticas() {
     if (elReten) elReten.textContent = reten + '%';
 }
 
-function flashcardsImportarArquivo() {
-    const input = document.getElementById('flashcards-import-file');
-    if (!input || !input.files || !input.files.length) return;
-    const arquivo = input.files[0];
-    const nome = arquivo.name.toLowerCase();
-
-    const leitor = new FileReader();
-    leitor.onload = (e) => {
-        const texto = e.target.result;
-        let cards = [];
-
-        if (nome.endsWith('.csv') || nome.endsWith('.txt')) {
-            cards = flashcardsParseCSV(texto);
-        } else if (nome.endsWith('.html')) {
-            cards = flashcardsParseHTML(texto);
-        }
-
-        if (cards.length === 0) {
-            mostrarToast('Não foi possível importar cards do arquivo.', { titulo: 'Flashcards' });
-            return;
-        }
-
-        // Adiciona ao lista do usuário (sem duplicar por frente idêntica)
-        const existentes = new Set(flashcardsUsuario.map(c => c.frente.toLowerCase()));
-        const novos = cards.filter(c => !existentes.has(c.frente.toLowerCase()));
-        flashcardsUsuario.push(...novos);
-        flashcardsSincronizar().then(() => {
-            mostrarToast(`${novos.length} card${novos.length !== 1 ? 's' : ''} importado${novos.length !== 1 ? 's' : ''}.`, { titulo: 'Flashcards' });
-            flashcardsCarregarDaSessao();
-        });
-    };
-    leitor.readAsText(arquivo);
-}
-
-function flashcardsParseCSV(texto) {
-    const linhas = texto.split(/\r?\n/).filter(l => l.trim());
-    if (linhas.length < 2) return [];
-
-    const cabecalho = linhas[0].split(';').map(h => h.trim().toLowerCase());
-    if (cabecalho.length === 1) {
-        // tenta vírgula
-        const cab2 = linhas[0].split(',').map(h => h.trim().toLowerCase());
-        if (cab2.length > 1) cabecalho.push(...cab2);
-    }
-
-    const idxFrente = cabecalho.findIndex(h => h === 'frente' || h === 'front');
-    const idxVerso = cabecalho.findIndex(h => h === 'verso' || h === 'back');
-    const idxTags = cabecalho.findIndex(h => h === 'tags');
-    const idxDeck = cabecalho.findIndex(h => h === 'deck');
-
-    if (idxFrente < 0 || idxVerso < 0) return [];
-
-    const cards = [];
-    for (let i = 1; i < linhas.length; i++) {
-        const cols = linhas[i].split(';');
-        const frente = cols[idxFrente]?.trim();
-        const verso = cols[idxVerso]?.trim();
-        const tags = idxTags >= 0 ? (cols[idxTags]?.trim() || '') : '';
-        const deck = idxDeck >= 0 ? (cols[idxDeck]?.trim() || 'Padrão') : 'Padrão';
-        if (frente && verso) cards.push(flashcardsNovoCard(frente, verso, tags, deck));
-    }
-    return cards;
-}
-
-function flashcardsParseHTML(texto) {
-    // Tenta extrair pares frente/verso de tabelas ou divs do Anki HTML exportado
-    const cards = [];
-    const doc = new DOMParser().parseFromString(texto, 'text/html');
-
-    // Estrutura comum do Anki: tabelas com front/back
-    const linhas = doc.querySelectorAll('tr');
-    for (const linha of linhas) {
-        const celulas = Array.from(linha.querySelectorAll('td, th')).map(td => td.textContent.trim());
-        if (celulas.length >= 2) {
-            cards.push(flashcardsNovoCard(celulas[0], celulas[1]));
-        }
-    }
-    if (cards.length > 0) return cards;
-
-    // Fallback: divs com classes front/back
-    const fronts = doc.querySelectorAll('.front, [data-front]');
-    const backs = doc.querySelectorAll('.back, [data-back]');
-    const n = Math.min(fronts.length, backs.length);
-    for (let i = 0; i < n; i++) {
-        cards.push(flashcardsNovoCard(fronts[i].textContent.trim(), backs[i].textContent.trim()));
-    }
-    return cards;
-}
-
 function inicializarFlashcards() {
-    if (!document.getElementById('flashcards-import-file')) return;
+    if (!document.getElementById('flashcards-cards')) return;
 
-    const input = document.getElementById('flashcards-import-file');
-    const btn = document.getElementById('flashcards-import-btn');
-    if (input && btn) {
-        input.addEventListener('change', () => {
-            btn.disabled = !input.files || !input.files.length;
-        });
-    }
+    // Remove UI de importação (alunos não enviam cards)
+    const secaoImport = document.querySelector('#flashcards-import-title')?.closest('.card');
+    if (secaoImport) secaoImport.hidden = true;
 
-    flashcardsCarregarDaSessao();
+    flashcardsCarregarOficiais().then(() => {
+        flashcardsCarregarDaSessao();
+    });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
