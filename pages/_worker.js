@@ -27,6 +27,31 @@ export default {
       return fetch(new Request(destino, request));
     }
 
+    // Rota para questão compartilhada: /q/:qid -> serve questao.html
+    // O Pages platform reescreve /q/* para /questao (sem extensão) via _redirects.
+    // O asset serving mapeia /questao para /questao.html automaticamente.
+    if (url.pathname.startsWith("/q/") || url.pathname === "/questao") {
+      const targetPath = url.pathname.startsWith("/q/") ? "/questao" : url.pathname;
+      const questaoHtml = new URL(targetPath, url);
+      try {
+        const asset = await env.ASSETS.fetch(new Request(questaoHtml, { ...request, redirect: "manual" }));
+        if (asset.status !== 404) {
+          if ([301, 302, 303, 307, 308].includes(asset.status)) {
+            const location = asset.headers.get("location");
+            if (location) {
+              const redirectUrl = new URL(location, url);
+              const finalAsset = await env.ASSETS.fetch(new Request(redirectUrl, { ...request, redirect: "manual" }));
+              if (finalAsset.status !== 404) return finalAsset;
+            }
+          } else {
+            return asset;
+          }
+        }
+      } catch (err) {
+        console.error("Erro ao carregar questao.html", err);
+      }
+    }
+
     return env.ASSETS.fetch(request);
   },
 };

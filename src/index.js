@@ -1844,11 +1844,24 @@ export default {
 
     // Rota para questão compartilhada: /q/:qid -> serve questao.html
     // O JavaScript da página lê o qid da URL e carrega a questão via API.
+    // Usa redirect: "manual" para evitar o redirect automático .html -> sem extensão.
     if (url.pathname.startsWith("/q/")) {
       const questaoHtml = new URL("/questao.html", url);
       try {
-        const asset = await env.ASSETS.fetch(new Request(questaoHtml, request));
-        if (asset.status !== 404) return asset;
+        const asset = await env.ASSETS.fetch(new Request(questaoHtml, { ...request, redirect: "manual" }));
+        if (asset.status !== 404) {
+          // Se for redirect (307/308), segue manualmente para obter o conteúdo
+          if ([301, 302, 303, 307, 308].includes(asset.status)) {
+            const location = asset.headers.get("location");
+            if (location) {
+              const redirectUrl = new URL(location, url);
+              const finalAsset = await env.ASSETS.fetch(new Request(redirectUrl, { ...request, redirect: "manual" }));
+              if (finalAsset.status !== 404) return finalAsset;
+            }
+          } else {
+            return asset;
+          }
+        }
       } catch (err) {
         console.error("Erro ao carregar questao.html", err);
       }
