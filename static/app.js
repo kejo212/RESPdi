@@ -1153,6 +1153,8 @@ function inicializarQuestaoCompartilhada() {
     if (loginEl) loginEl.hidden = true;
     if (contentEl) contentEl.hidden = false;
 
+    console.log('[DEBUG questao] Login OK, carregando questão:', questaoId);
+
     if (!questaoId) {
         const enunciadoEl = document.getElementById('questao-shared-enunciado');
         if (enunciadoEl) enunciadoEl.textContent = 'ID da questão não encontrado na URL.';
@@ -1160,16 +1162,25 @@ function inicializarQuestaoCompartilhada() {
     }
 
     // Carrega a questão
+    console.log('[DEBUG questao] Fetching /api/questoes/' + questaoId);
     fetch(`/api/questoes/${encodeURIComponent(questaoId)}`, { cache: 'no-store' })
-        .then(r => r.ok ? r.json() : Promise.reject())
-        .then(q => renderizarQuestaoShared(q))
-        .catch(() => {
+        .then(r => {
+            console.log('[DEBUG questao] Response status:', r.status);
+            return r.ok ? r.json() : Promise.reject(r.status);
+        })
+        .then(q => {
+            console.log('[DEBUG questao] Questão carregada:', q);
+            renderizarQuestaoShared(q);
+        })
+        .catch(err => {
+            console.error('[DEBUG questao] Erro ao carregar:', err);
             const enunciadoEl = document.getElementById('questao-shared-enunciado');
-            if (enunciadoEl) enunciadoEl.textContent = 'Não foi possível carregar a questão.';
+            if (enunciadoEl) enunciadoEl.textContent = 'Não foi possível carregar a questão. Erro: ' + err;
         });
 }
 
 function renderizarQuestaoShared(q) {
+    console.log('[DEBUG questao] Renderizando questão:', q.id);
     const enunciado = limparQuebrasTexto(String(q.enunciado || '')).replace(/^Enunciado\s*:\s*/i, '');
     const alternativas = Array.isArray(q.alternativas) ? q.alternativas.map(a => limparQuebrasTexto(String(a))) : [];
     const gabarito = String(q.gabarito_letra || '').trim();
@@ -1193,6 +1204,7 @@ function renderizarQuestaoShared(q) {
 
     // Armazena para uso posterior
     window.questaoSharedData = { id: String(q.id), gabarito, comentario: q.comentario || '' };
+    console.log('[DEBUG questao] Renderização completa');
 }
 
 window.questaoSharedSelecionar = function(id, letra) {
