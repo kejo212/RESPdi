@@ -1106,6 +1106,131 @@ function compartilharQuestao(id) {
     });
 }
 
+// ==========================================
+// PÁGINA DE QUESTÃO COMPARTILHADA (/q/:qid)
+// ==========================================
+function inicializarQuestaoCompartilhada() {
+    // Só roda na página de questão compartilhada
+    if (!document.getElementById('questao-shared-content')) return;
+
+    // Extrai o qid da URL: /q/12345 ou /q/12345?...
+    const pathParts = window.location.pathname.split('/');
+    const questaoId = pathParts[pathParts.length - 1] || new URLSearchParams(window.location.search).get('qid');
+
+    const loginEl = document.getElementById('questao-shared-login');
+    const contentEl = document.getElementById('questao-shared-content');
+
+    // Verifica se está logado (usa a variável global currentUser do app.js)
+    if (!currentUser || currentUser === 'visitante') {
+        if (loginEl) loginEl.hidden = false;
+        if (contentEl) contentEl.hidden = true;
+        return;
+    }
+
+    if (loginEl) loginEl.hidden = true;
+    if (contentEl) contentEl.hidden = false;
+
+    if (!questaoId) {
+        const enunciadoEl = document.getElementById('questao-shared-enunciado');
+        if (enunciadoEl) enunciadoEl.textContent = 'ID da questão não encontrado na URL.';
+        return;
+    }
+
+    // Carrega a questão
+    fetch(`/api/questoes/${encodeURIComponent(questaoId)}`, { cache: 'no-store' })
+        .then(r => r.ok ? r.json() : Promise.reject())
+        .then(q => renderizarQuestaoShared(q))
+        .catch(() => {
+            const enunciadoEl = document.getElementById('questao-shared-enunciado');
+            if (enunciadoEl) enunciadoEl.textContent = 'Não foi possível carregar a questão.';
+        });
+}
+
+function renderizarQuestaoShared(q) {
+    const enunciado = limparQuebrasTexto(String(q.enunciado || '')).replace(/^Enunciado\s*:\s*/i, '');
+    const alternativas = Array.isArray(q.alternativas) ? q.alternativas.map(a => limparQuebrasTexto(String(a))) : [];
+    const gabarito = String(q.gabarito_letra || '').trim();
+    const tipoLabels = { multipla_escolha: 'Múltipla escolha', certo_errado: 'Certo / Errado', discursiva: 'Discursiva' };
+    const tipo = tipoLabels[String(q.tipo_questao || '')] || '';
+
+    const tipoEl = document.getElementById('questao-shared-tipo');
+    if (tipoEl) tipoEl.textContent = tipo || 'Questão';
+
+    const enunciadoEl = document.getElementById('questao-shared-enunciado');
+    if (enunciadoEl) enunciadoEl.innerHTML = `<span class="question-number">#${q.id}</span>${textoSeguro(enunciado)}`;
+
+    const html = alternativas.map((alt) => {
+        const texto = String(alt);
+        const letra = texto.trim().charAt(0);
+        return `<button type="button" class="quiz-option" data-alternative-letter="${textoSeguro(letra)}" onclick="questaoSharedSelecionar('${textoSeguro(q.id)}', '${textoSeguro(letra)}')">${textoSeguro(texto)}</button>`;
+    }).join('');
+
+    const alternativasEl = document.getElementById('questao-shared-alternativas');
+    if (alternativasEl) alternativasEl.innerHTML = html;
+
+    // Armazena para uso posterior
+    window.questaoSharedData = { id: String(q.id), gabarito, comentario: q.comentario || '' };
+}
+
+window.questaoSharedSelecionar = function(id, letra) {
+    const escolhas = document.querySelectorAll('#questao-shared-alternativas .quiz-option');
+    escolhas.forEach(btn => btn.classList.remove('is-selected'));
+    const btn = document.querySelector(`#questao-shared-alternativas .quiz-option[data-alternative-letter="${letra}"]`);
+    if (btn) btn.classList.add('is-selected');
+    window.questaoSharedEscolha = letra;
+    const btnResp = document.getElementById('btn-questao-shared-responder');
+    if (btnResp) btnResp.disabled = false;
+};
+
+window.questaoSharedResponder = function() {
+    const data = window.questaoSharedData;
+    const escolha = window.questaoSharedEscolha;
+    if (!data || !escolha) return;
+
+    const acertou = escolha === data.gabarito;
+
+    // Atualiza UI
+    const escolhas = document.querySelectorAll('#questao-shared-alternativas .quiz-option');
+    escolhas.forEach(btn => {
+        btn.disabled = true;
+        const letra = btn.dataset.alternativeLetter;
+        btn.classList.remove('is-correct', 'is-wrong', 'is-dimmed', 'is-selected');
+        if (letra === data.gabarito) btn.classList.add('is-correct');
+        else if (letra === escolha) btn.classList.add('is-wrong');
+        else btn.classList.add('is-dimmed');
+    });
+
+    const tag = document.getElementById('questao-shared-status');
+    if (tag) {
+        tag.className = 'question-result-tag ' + (acertou ? 'question-result-correct' : 'question-result-wrong');
+        tag.textContent = acertou ? 'Você acertou' : 'Você errou';
+        tag.classList.remove('hidden');
+    }
+
+    const fb = document.getElementById('questao-shared-feedback');
+    if (fb) {
+        fb.className = 'callout callout-' + (acertou ? 'green' : 'red');
+        fb.innerHTML = `<strong>${acertou ? 'Correto!' : 'Errou.'}</strong> Gabarito: <strong>${textoSeguro(data.gabarito)}</strong>.`;
+        fb.classList.remove('hidden');
+    }
+
+    const btnResp = document.getElementById('btn-questao-shared-responder');
+    if (btnResp) btnResp.disabled = true;
+    questaoSharedMostrarResolucao(true);
+};
+
+window.questaoSharedMostrarResolucao = function(auto = false) {
+    const box = document.getElementById('questao-shared-resolucao');
+    const host = document.getElementById('questao-shared-comentario');
+    if (!box) return;
+    if (!auto) box.classList.toggle('hidden');
+    else box.classList.remove('hidden');
+    if (host && !host.dataset.loaded) {
+        host.textContent = window.questaoSharedData?.comentario ? limparQuebrasTexto(window.questaoSharedData.comentario) : 'Não há resolução cadastrada para esta questão.';
+        host.dataset.loaded = 'true';
+    }
+};
+
 function atualizarTagResultadoQuestao(id) {
     const tag = document.getElementById(`resultado-questao-${id}`);
     const status = progressoUsuario[id];
