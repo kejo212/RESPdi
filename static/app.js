@@ -1200,6 +1200,47 @@ function renderizarQuestaoShared(q) {
     window.questaoSharedData = { id: String(q.id), gabarito, comentario: q.comentario || '' };
 }
 
+// ==========================================
+// AÇÕES DA PÁGINA DE QUESTÃO COMPARTILHADA
+// ==========================================
+function compartilharQuestaoShared() {
+    const data = window.questaoSharedData;
+    if (!data || !data.id) return;
+    compartilharQuestao(data.id);
+}
+
+function alternarFavoritoShared() {
+    const data = window.questaoSharedData;
+    if (!data || !data.id) return;
+    alternarFavoritoQuestao(data.id);
+    // Atualiza visual do botão de favorito
+    const btn = document.getElementById('btn-quiz-compartilhar');
+    // O alternarFavoritoQuestao já atualiza favoritosUsuario, mas precisamos dar feedback visual
+    const isFav = favoritosUsuario.includes(String(data.id));
+    if (btn) {
+        const img = btn.querySelector('img');
+        if (img) img.style.filter = isFav ? 'invert(54%) sepia(96%) saturate(500%) hue-rotate(330deg) brightness(95%) contrast(90%)' : '';
+    }
+}
+
+function reportarQuestaoShared() {
+    const data = window.questaoSharedData;
+    if (!data || !data.id) return;
+    const article = document.getElementById('questao-shared-content');
+    if (!article) return;
+    let box = document.getElementById(`report-box-shared-${data.id}`);
+    if (!box) {
+        box = document.createElement('div');
+        box.id = `report-box-shared-${data.id}`;
+        box.className = 'report-box hidden';
+        box.innerHTML = `<p>Reportar problema nesta questão</p><textarea id="texto-report-shared-${textoSeguro(data.id)}" rows="2" placeholder="Ex.: gabarito incorreto, enunciado incompleto..."></textarea><div class="report-actions"><button type="button" class="btn btn-sm" data-report-cancel>Cancelar</button><button type="button" class="btn btn-sm btn-danger" data-report-submit>Enviar reporte</button></div>`;
+        article.appendChild(box);
+        box.querySelector('[data-report-cancel]').addEventListener('click', () => box.classList.add('hidden'));
+        box.querySelector('[data-report-submit]').addEventListener('click', () => enviarReporte(data.id));
+    }
+    box.classList.toggle('hidden');
+}
+
 window.questaoSharedSelecionar = function(id, letra) {
     const escolhas = document.querySelectorAll('#questao-shared-alternativas .quiz-option');
     escolhas.forEach(btn => btn.classList.remove('is-selected'));
