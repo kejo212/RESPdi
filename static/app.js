@@ -287,7 +287,11 @@ async function fazerLogin() {
         const data = await res.json();
         if (res.ok && data.sucesso) {
             localStorage.setItem('currentUser', u);
-            window.location.replace('/dashboard');
+            // Respeita parâmetro ?next= na URL para redirecionar após login
+            const params = new URLSearchParams(window.location.search);
+            const next = params.get('next');
+            const destino = next && next.startsWith('/') ? next : '/dashboard';
+            window.location.replace(destino);
             return;
         }
         definirErroForm('login-erro', data.erro || 'Usuário ou senha inválidos.');
@@ -1116,6 +1120,13 @@ function inicializarQuestaoCompartilhada() {
     // Extrai o qid da URL: /q/12345 ou /q/12345?...
     const pathParts = window.location.pathname.split('/');
     const questaoId = pathParts[pathParts.length - 1] || new URLSearchParams(window.location.search).get('qid');
+
+    // Configura links de login/cadastro com parâmetro next para voltar à questão
+    const loginLink = document.getElementById('questao-login-link');
+    const registerLink = document.getElementById('questao-register-link');
+    const backUrl = `/q/${encodeURIComponent(questaoId)}`;
+    if (loginLink) loginLink.href = `/login?next=${encodeURIComponent(backUrl)}`;
+    if (registerLink) registerLink.href = `/login?next=${encodeURIComponent(backUrl)}&register=1`;
 
     const loginEl = document.getElementById('questao-shared-login');
     const contentEl = document.getElementById('questao-shared-content');
@@ -1977,6 +1988,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const escopo = alvo.closest('form, section, .modal-card');
         if (escopo) escopo.querySelectorAll('.form-error').forEach(e => { e.textContent = ''; });
     });
+
+    // Página de login: se ?register=1 na URL, abre direto no cadastro
+    if (document.body.classList.contains('login-page')) {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('register') === '1') {
+            alternarTela('form-cadastro-1');
+        }
+    }
 
     // 1) Mostra na hora o que já está no cache local (sem esperar rede).
     const cache = respReadUserDataCache();
