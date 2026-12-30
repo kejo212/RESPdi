@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RESPdi — Demo Ícones de Compartilhar</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; max-width: 900px; margin: 0 auto; padding: 24px; background: #fafafa; }
+        h1 { font-size: 24px; margin-bottom: 8px; }
+        p { color: #666; margin-bottom: 24px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
+        .card { background: white; border: 1px solid #e5e5e5; border-radius: 12px; padding: 20px; text-align: center; transition: box-shadow 0.2s, transform 0.2s; }
+        .card:hover { box-shadow: 0 4px 12px rgba(0,0,0,0.1); transform: translateY(-2px); }
+        .card.selected { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,0.2); }
+        .icon-box { width: 64px; height: 64px; margin: 0 auto 12px; display: flex; align-items: center; justify-content: center; background: #f3f4f6; border-radius: 8px; }
+        .icon-box svg { width: 32px; height: 32px; stroke: #374151; }
+        .icon-box.small svg { width: 20px; height: 20px; }
+        .icon-box.in-btn { width: 40px; height: 40px; background: var(--btn-bg, #f3f4f6); }
+        .icon-box.in-btn svg { width: 20px; height: 20px; stroke: var(--btn-fg, #374151); }
+        .btn-demo { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 8px; border: 1px solid #d1d5db; background: white; font-size: 14px; font-weight: 500; color: #374151; cursor: pointer; }
+        .btn-demo.primary { background: #2563eb; border-color: #2563eb; color: white; }
+        .btn-demo.primary .icon-box.in-btn { background: rgba(255,255,255,0.2); }
+        .btn-demo.primary .icon-box.in-btn svg { stroke: white; }
+        .name { font-size: 13px; font-weight: 600; color: #111827; margin-bottom: 4px; }
+        .desc { font-size: 12px; color: #6b7280; margin-bottom: 12px; }
+        .code { font-size: 11px; font-family: monospace; background: #f3f4f6; padding: 2px 6px; border-radius: 4px; color: #374151; }
+        .badge { display: inline-block; font-size: 10px; padding: 2px 6px; border-radius: 9999px; background: #fef3c7; color: #92400e; margin-left: 8px; }
+        .badge.current { background: #dbeafe; color: #1e40af; }
+        .badge.new { background: #dcfce7; color: #166534; }
+        legend { font-weight: 600; margin-bottom: 12px; display: block; }
+        fieldset { border: 1px solid #e5e5e5; border-radius: 8px; padding: 16px; margin-bottom: 24px; }
+        input[type="radio"] { accent-color: #2563eb; }
+        .radio-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <h1>📤 Ícones de Compartilhar — Demo</h1>
+    <p>Escolha o ícone para o botão de compartilhar na página <code>/q/:qid</code>. Clique em um card para selecionar.</p>
+
+    <fieldset>
+        <legend>Opção atual (botão outline)</legend>
+        <div class="grid" id="grid-outline"></div>
+    </fieldset>
+
+    <fieldset>
+        <legend>Opção para botão primary (azul)</legend>
+        <div class="grid" id="grid-primary"></div>
+    </fieldset>
+
+    <div style="margin-top: 24px; padding: 16px; background: #fff; border: 1px solid #e5e5e5; border-radius: 8px;">
+        <strong>SVG selecionado:</strong>
+        <pre id="selected-svg" style="margin-top: 8px; padding: 12px; background: #1e1e1e; color: #d4d4d4; border-radius: 8px; overflow: auto; font-size: 12px;"></pre>
+    </div>
+
+    <script>
+        // ===== COLEÇÃO DE ÍCONES DE COMPARTILHAR =====
+        const icons = [
+            {
+                id: 'box-arrow-up',
+                name: 'Box + Seta cima (atual)',
+                desc: 'Estilo iOS/share sheet padrão',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline d="M16 6l-4-4-4 4"/><line x1="12" y1="2" x2="12" y2="15"/></svg>`,
+                current: true
+            },
+            {
+                id: 'three-dots-connected',
+                name: 'Três pontos conectados',
+                desc: 'Padrão Android/Material Design share',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="19" r="3"/><path d="M8.59 13.51 15.49 6.51M18 5v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8"/></svg>`
+            },
+            {
+                id: 'three-dots-horizontal',
+                name: 'Três pontos horizontais',
+                desc: 'Menu overflow / mais opções',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>`
+            },
+            {
+                id: 'three-dots-vertical',
+                name: 'Três pontos verticais',
+                desc: 'Keystone / kebab menu',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>`
+            },
+            {
+                id: 'arrow-up-right',
+                name: 'Seta ↗ (abrir externo)',
+                desc: 'Link externo / abrir em nova aba',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline d="M15 3h6v6"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`
+            },
+            {
+                id: 'share-network',
+                name: 'Rede (nós conectados)',
+                desc: 'Compartilhamento social / rede',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="19" r="3"/><path d="M13 19a2 2 0 0 1-2-2"/><path d="M18 5a2 2 0 0 1 2 2"/><path d="M8.59 13.51 15.49 6.51"/></svg>`
+            },
+            {
+                id: 'paper-plane',
+                name: 'Avião de papel',
+                desc: 'Enviar / compartilhar via mensagem',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15l-3-3 6-6"/><path d="M3 21l7-7 3 3-7 7 3-3"/></svg>`
+            },
+            {
+                id: 'link-2',
+                name: 'Link (corrente)',
+                desc: 'Copiar link / URL',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`
+            },
+            {
+                id: 'square-arrow-up-right',
+                name: 'Quadrado + seta ↗',
+                desc: 'Abrir externo em quadrado (Windows/Flaticon)',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="15" height="15" rx="2"/><path d="M14 9l5 5-5 5"/><path d="M9 19H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></svg>`
+            },
+            {
+                id: 'share-windows',
+                name: 'Estilo Windows 11',
+                desc: 'Três pontos com seta circular',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v13"/></svg>`
+            },
+            {
+                id: 'share-ios',
+                name: 'Estilo iOS 17 (preenchido)',
+                desc: 'Quadrado com seta para cima preenchida',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M14 3v4h4v6h-6v4l-6-6 6-6h4zm0 2l-4 4 4 4h4V5h-4z"/></svg>`
+            },
+            {
+                id: 'share-android',
+                name: 'Estilo Android 14 (preenchido)',
+                desc: 'Três pontos conectados preenchidos',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/></svg>`
+            },
+            {
+                id: 'arrows-share',
+                name: 'Setas circulares (reciclar/compartilhar)',
+                desc: 'Compartilhar circular / sincronizar',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline d="M3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>`
+            },
+            {
+                id: 'people-share',
+                name: 'Pessoas + share (social)',
+                desc: 'Compartilhar com pessoas / social',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`
+            },
+            {
+                id: 'gift-share',
+                name: 'Presente (compartilhar presente)',
+                desc: 'Share como presente / indicação',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M12 8v12"/><path d="M3 12h18"/><path d="M9 17v-5"/><path d="M15 17v-5"/></svg>`
+            },
+            {
+                id: 'minimal-arrow-up',
+                name: 'Seta minimalista ↑',
+                desc: 'Ultra limpo, só a seta',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline d="M5 12l7-7 7 7"/></svg>`
+            },
+            {
+                id: 'share-forward',
+                name: 'Encaminhar (seta curva)',
+                desc: 'Estilo WhatsApp/Telegram encaminhar',
+                svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6-6 6 6"/><path d="M12 3v13"/><path d="M18 15l-6 6-6-6"/></svg>`
+            }
+        ];
+
+        let selectedId = 'box-arrow-up';
+
+        function renderGrid(containerId, isPrimary) {
+            const container = document.getElementById(containerId);
+            container.innerHTML = '';
+            
+            icons.forEach((icon, idx) => {
+                const card = document.createElement('div');
+                card.className = 'card' + (icon.id === selectedId ? ' selected' : '');
+                card.dataset.id = icon.id;
+                card.style.cursor = 'pointer';
+                
+                const badge = icon.current ? '<span class="badge current">ATUAL</span>' : '';
+                const newBadge = !icon.current ? '<span class="badge new">NOVO</span>' : '';
+                
+                card.innerHTML = `
+                    <div class="icon-box ${isPrimary ? 'in-btn' : ''}" style="${isPrimary ? '--btn-bg:#2563eb;--btn-fg:white;' : ''}">
+                        ${icon.svg}
+                    </div>
+                    <div class="name">${icon.name} ${badge} ${newBadge}</div>
+                    <div class="desc">${icon.desc}</div>
+                    <div class="code">${icon.id}</div>
+                `;
+                
+                card.addEventListener('click', () => selectIcon(icon.id));
+                container.appendChild(card);
+            });
+        }
+
+        function selectIcon(id) {
+            selectedId = id;
+            document.querySelectorAll('.card').forEach(c => c.classList.toggle('selected', c.dataset.id === id));
+            updateSelectedSVG();
+        }
+
+        function updateSelectedSVG() {
+            const icon = icons.find(i => i.id === selectedId);
+            document.getElementById('selected-svg').textContent = icon.svg.replace(/></g, '>\n<');
+        }
+
+        // Init
+        renderGrid('grid-outline', false);
+        renderGrid('grid-primary', true);
+        updateSelectedSVG();
+    </script>
+</body>
+</html>
