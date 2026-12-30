@@ -1842,6 +1842,18 @@ export default {
       }
     }
 
+    // Rota para questão compartilhada: /q/:qid -> serve questao.html
+    // O JavaScript da página lê o qid da URL e carrega a questão via API.
+    if (url.pathname.startsWith("/q/")) {
+      const questaoHtml = new URL("/questao.html", url);
+      try {
+        const asset = await env.ASSETS.fetch(new Request(questaoHtml, request));
+        if (asset.status !== 404) return asset;
+      } catch (err) {
+        console.error("Erro ao carregar questao.html", err);
+      }
+    }
+
     if (url.pathname.startsWith("/api/")) {
       try {
         return await rotearApi(request, env, url, ctx);

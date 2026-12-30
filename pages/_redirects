@@ -6,3 +6,4 @@
 /cursos /questoes 302
 /ranking /desempenho 302
 /ajuda /dashboard 302
+/q/* /questao.html 200

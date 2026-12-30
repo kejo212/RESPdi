@@ -744,6 +744,7 @@ function renderizarQuestoesUI(questoes) {
                 <div class="resp-question-actions">
                     <button type="button" class="resp-question-action" data-question-action="history" data-question-id="${id}" title="Ver histórico da questão ${id}" aria-label="Ver histórico da questão ${id}">Histórico</button>
                     <button type="button" class="resp-question-favorite${favorito ? ' is-favorite' : ''}" data-question-action="favorite" data-question-id="${id}" aria-pressed="${favorito}" aria-label="${favorito ? 'Remover dos favoritos' : 'Favoritar questão'}"><img src="/static/icons/icon-${favorito ? 'star-filled' : 'star'}.svg" alt=""></button>
+                    <button type="button" class="resp-question-action" onclick="compartilharQuestao('${id}')" aria-label="Compartilhar questão"><img src="/static/icons/icon-share.svg" alt="" style="width:18px;height:18px;"></button>
                 </div>
             </div>
             <div id="report-box-${id}" class="report-box hidden">
@@ -1078,6 +1079,31 @@ function reportarQuestaoAtual() {
         box.querySelector('[data-report-submit]').addEventListener('click', () => enviarReporte(id));
     }
     box.classList.toggle('hidden');
+}
+
+function compartilharQuestaoAtual() {
+    const id = idsFazendoQuestoes[indiceFazendoQuestoes];
+    if (!id) return;
+    compartilharQuestao(id);
+}
+
+function compartilharQuestao(id) {
+    const url = `${window.location.origin}/q/${encodeURIComponent(id)}`;
+    const titulo = 'Questão RESPdi';
+    const texto = `Confira esta questão do RESPdi: ${url}`;
+
+    if (navigator.share && navigator.canShare({ title: titulo, text: texto, url })) {
+        navigator.share({ title: titulo, text: texto, url }).catch(() => {});
+        return;
+    }
+
+    // Fallback: copia para a área de transferência
+    navigator.clipboard.writeText(url).then(() => {
+        mostrarToast('Link copiado para a área de transferência!', { titulo: 'Compartilhar' });
+    }).catch(() => {
+        // Fallback final: prompt com o link
+        prompt('Copie o link abaixo:', url);
+    });
 }
 
 function atualizarTagResultadoQuestao(id) {

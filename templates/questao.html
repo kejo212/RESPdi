@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RESPdi — Questão #{{ questao_id }}</title>
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://respdi-pages.pages.dev/q/">
+    <meta property="og:title" content="RESPdi — Questão compartilhada">
+    <meta property="og:description" content="Questão compartilhada do RESPdi. Faça login para responder e ver a resolução.">
+    <meta property="og:image" content="https://respdi-pages.pages.dev/static/home/hero-study.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:site_name" content="RESPdi">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="RESPdi — Questão compartilhada">
+    <meta name="twitter:description" content="Questão compartilhada do RESPdi. Faça login para responder e ver a resolução.">
+    <meta name="twitter:image" content="https://respdi-pages.pages.dev/static/home/hero-study.jpg">
+    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <link rel="stylesheet" href="/static/notion-theme.css?v=20261229-30">
+    <style>
+        .questao-shared-header { text-align: center; padding: 24px 16px; border-bottom: 1px solid var(--border-default); }
+        .questao-shared-header h1 { margin: 0 0 8px; font-size: 22px; color: var(--text-primary); }
+        .questao-shared-header p { margin: 0; color: var(--text-secondary); font-size: 14px; }
+        .questao-shared-card { max-width: 720px; margin: 24px auto; padding: 0 16px; }
+        .questao-shared-login { text-align: center; padding: 40px 20px; }
+        .questao-shared-login .btn { margin-top: 16px; }
+        .questao-shared-content { animation: fadeIn 0.3s ease; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        .question-shared-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+        .question-shared-meta .badge { font-size: 12px; }
+        .question-shared-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-default); }
+        .question-shared-actions .btn { flex: 1; min-width: 120px; }
+        @media (max-width: 560px) { .question-shared-actions .btn { flex: 1 1 100%; } }
+    </style>
+</head>
+<body class="page-questao-shared">
+    {% include 'sidebar.html' %}
+
+    <main class="page">
+        <div class="page-inner">
+            <header class="questao-shared-header">
+                <h1>Questão compartilhada</h1>
+                <p>Faça login para responder, favoritar e ver a resolução completa.</p>
+            </header>
+
+            <div class="questao-shared-card">
+                <div id="questao-shared-login" class="questao-shared-login">
+                    <img src="/static/icons/icon-lock.svg" alt="" style="width:48px;height:48px;opacity:0.4;margin-bottom:12px;">
+                    <h2>Área restrita</h2>
+                    <p>Esta questão é visível apenas para usuários cadastrados. <a href="/login?next=/q/{{ questao_id }}">Faça login</a> ou <a href="/login?next=/q/{{ questao_id }}&register=1">crie sua conta</a> para acessar.</p>
+                </div>
+
+                <article id="questao-shared-content" class="questao-shared-content hidden">
+                    <div class="question-shared-meta">
+                        <span id="questao-shared-tipo" class="badge badge-neutral"></span>
+                        <span id="questao-shared-status" class="question-result-tag hidden"></span>
+                    </div>
+                    <div class="question-statement" id="questao-shared-enunciado"></div>
+                    <div class="question-options" id="questao-shared-alternativas"></div>
+
+                    <div class="question-shared-actions">
+                        <button type="button" class="btn btn-primary" id="btn-questao-shared-responder" onclick="questaoSharedResponder()" disabled>Responder</button>
+                        <button type="button" class="btn btn-outline" onclick="questaoSharedMostrarResolucao()">Ver resolução</button>
+                    </div>
+
+                    <div id="questao-shared-resolucao" class="question-resolution hidden">
+                        <p class="question-resolution-title">Resolução</p>
+                        <p id="questao-shared-comentario" class="question-resolution-body"></p>
+                    </div>
+                    <div id="questao-shared-feedback" class="callout hidden"></div>
+                </article>
+            </div>
+        </div>
+    </main>
+
+    <script src="/static/app.js?v=20261229-30"></script>
+    <script>
+    (() => {
+        'use strict';
+        // Extrai o qid da URL: /q/12345 ou /q/12345?...
+        const pathParts = window.location.pathname.split('/');
+        const questaoId = pathParts[pathParts.length - 1] || new URLSearchParams(window.location.search).get('qid');
+        
+        // Verifica se está logado
+        const currentUser = localStorage.getItem('currentUser');
+        const loginEl = document.getElementById('questao-shared-login');
+        const contentEl = document.getElementById('questao-shared-content');
+        
+        if (!currentUser || currentUser === 'visitante') {
+            if (loginEl) loginEl.hidden = false;
+            if (contentEl) contentEl.hidden = true;
+            return;
+        }
+        
+        if (loginEl) loginEl.hidden = true;
+        if (contentEl) contentEl.hidden = false;
+        
+        if (!questaoId) {
+            document.getElementById('questao-shared-enunciado').textContent = 'ID da questão não encontrado na URL.';
+            return;
+        }
+        
+        // Carrega a questão
+        fetch(`/api/questoes/${encodeURIComponent(questaoId)}`, { cache: 'no-store' })
+            .then(r => r.ok ? r.json() : Promise.reject())
+            .then(q => renderizarQuestaoShared(q))
+            .catch(() => {
+                document.getElementById('questao-shared-enunciado').textContent = 'Não foi possível carregar a questão.';
+            });
+        
+        function renderizarQuestaoShared(q) {
+            const enunciado = limparQuebrasTexto(String(q.enunciado || '')).replace(/^Enunciado\s*:\s*/i, '');
+            const alternativas = Array.isArray(q.alternativas) ? q.alternativas.map(a => limparQuebrasTexto(String(a))) : [];
+            const gabarito = String(q.gabarito_letra || '').trim();
+            const tipoLabels = { multipla_escolha: 'Múltipla escolha', certo_errado: 'Certo / Errado', discursiva: 'Discursiva' };
+            const tipo = tipoLabels[String(q.tipo_questao || '')] || '';
+            
+            document.getElementById('questao-shared-tipo').textContent = tipo || 'Questão';
+            document.getElementById('questao-shared-enunciado').innerHTML = `<span class="question-number">#${q.id}</span>${textoSeguro(enunciado)}`;
+            
+            const html = alternativas.map((alt) => {
+                const texto = String(alt);
+                const letra = texto.trim().charAt(0);
+                return `<button type="button" class="quiz-option" data-alternative-letter="${textoSeguro(letra)}" onclick="questaoSharedSelecionar('${textoSeguro(q.id)}', '${textoSeguro(letra)}')">${textoSeguro(texto)}</button>`;
+            }).join('');
+            document.getElementById('questao-shared-alternativas').innerHTML = html;
+            
+            // Armazena para uso posterior
+            window.questaoSharedData = { id: String(q.id), gabarito, comentario: q.comentario || '' };
+        }
+        
+        window.questaoSharedSelecionar = function(id, letra) {
+            const escolhas = document.querySelectorAll('#questao-shared-alternativas .quiz-option');
+            escolhas.forEach(btn => btn.classList.remove('is-selected'));
+            const btn = document.querySelector(`#questao-shared-alternativas .quiz-option[data-alternative-letter="${letra}"]`);
+            if (btn) btn.classList.add('is-selected');
+            window.questaoSharedEscolha = letra;
+            const btnResp = document.getElementById('btn-questao-shared-responder');
+            if (btnResp) btnResp.disabled = false;
+        };
+        
+        window.questaoSharedResponder = function() {
+            const data = window.questaoSharedData;
+            const escolha = window.questaoSharedEscolha;
+            if (!data || !escolha) return;
+            
+            const acertou = escolha === data.gabarito;
+            
+            // Atualiza UI
+            const escolhas = document.querySelectorAll('#questao-shared-alternativas .quiz-option');
+            escolhas.forEach(btn => {
+                btn.disabled = true;
+                const letra = btn.dataset.alternativeLetter;
+                btn.classList.remove('is-correct', 'is-wrong', 'is-dimmed', 'is-selected');
+                if (letra === data.gabarito) btn.classList.add('is-correct');
+                else if (letra === escolha) btn.classList.add('is-wrong');
+                else btn.classList.add('is-dimmed');
+            });
+            
+            const tag = document.getElementById('questao-shared-status');
+            if (tag) {
+                tag.className = 'question-result-tag ' + (acertou ? 'question-result-correct' : 'question-result-wrong');
+                tag.textContent = acertou ? 'Você acertou' : 'Você errou';
+                tag.classList.remove('hidden');
+            }
+            
+            const fb = document.getElementById('questao-shared-feedback');
+            if (fb) {
+                fb.className = 'callout callout-' + (acertou ? 'green' : 'red');
+                fb.innerHTML = `<strong>${acertou ? 'Correto!' : 'Errou.'}</strong> Gabarito: <strong>${textoSeguro(data.gabarito)}</strong>.`;
+                fb.classList.remove('hidden');
+            }
+            
+            document.getElementById('btn-questao-shared-responder').disabled = true;
+            questaoSharedMostrarResolucao(true);
+        };
+        
+        window.questaoSharedMostrarResolucao = function(auto = false) {
+            const box = document.getElementById('questao-shared-resolucao');
+            const host = document.getElementById('questao-shared-comentario');
+            if (!box) return;
+            if (!auto) box.classList.toggle('hidden');
+            else box.classList.remove('hidden');
+            if (host && !host.dataset.loaded) {
+                host.textContent = window.questaoSharedData?.comentario ? limparQuebrasTexto(window.questaoSharedData.comentario) : 'Não há resolução cadastrada para esta questão.';
+                host.dataset.loaded = 'true';
+            }
+        };
+    })();
+    </script>
+</body>
+</html>
