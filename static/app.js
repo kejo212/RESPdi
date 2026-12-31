@@ -1792,6 +1792,27 @@ async function inicializarQuestoes() {
         respAtualizarInterfaceFiltros();
         filtrosUrlAplicados = true;
     }
+    const assunto = p.get('assunto');
+    if (assunto) {
+        const el = document.getElementById('f-ass');
+        if (el) Array.from(el.options).forEach(o => { o.selected = o.value === assunto; });
+        respAtualizarInterfaceFiltros();
+        filtrosUrlAplicados = true;
+    }
+    const subassunto = p.get('subassunto');
+    if (subassunto) {
+        const el = document.getElementById('f-sub');
+        if (el) Array.from(el.options).forEach(o => { o.selected = o.value === subassunto; });
+        respAtualizarInterfaceFiltros();
+        filtrosUrlAplicados = true;
+    }
+    const palavraChave = p.get('busca');
+    if (palavraChave) {
+        const el = document.getElementById('f-busca');
+        if (el) el.value = palavraChave;
+        respAtualizarInterfaceFiltros();
+        filtrosUrlAplicados = true;
+    }
     if (filtrosUrlAplicados) respAgendarContagemFiltros(0);
     const pending = p.get('acao') || localStorage.getItem('respPendingCollection');
     if (pending === 'caderno') setTimeout(abrirModalCaderno, 150);
@@ -3581,6 +3602,29 @@ function driveUrlTexto(arquivo) {
     if (resourceKey) parametros.set("resourceKey", resourceKey);
     return "/api/materiais/drive/text?" + parametros.toString();
 }
+
+// Extrair assunto/tópico do nome do arquivo/pasta para filtro de questões
+function extrairAssuntoDoNome(nome) {
+    if (!nome) return "";
+    let assunto = String(nome)
+        // Remover extensão
+        .replace(/\.(pdf|html?|txt|docx?|pptx?|xlsx?)$/i, "")
+        // Remover prefixos comuns de aula/material
+        .replace(/^(aula|m[oó]dulo|cap[íi]tulo|tema|assunto|unidade|li[çc][aã]o|video|vídeo)\s*[:\-\d\.]*/i, "")
+        // Remover numeração inicial (ex: "01 - ", "1. ", "Aula 1 - ")
+        .replace(/^[\d\.]+\s*[\-\.]\s*/, "")
+        .replace(/^[A-Z]\d*\s*[\-\.]\s*/, "")
+        // Remover texto entre parênteses/colchetes (ex: "(PDF)", "[Aula 1]")
+        .replace(/[\(\[].*?[\)\]]/g, "")
+        // Normalizar separadores
+        .replace(/[\_\-]+/g, " ")
+        // Remover múltiplos espaços
+        .replace(/\s+/g, " ")
+        .trim();
+    // Limitar tamanho
+    if (assunto.length > 80) assunto = assunto.slice(0, 77) + "…";
+    return assunto;
+}
 function driveAtualizarStatus(mensagem, estado) {
     const status = document.getElementById("drive-status");
     if (!status) return;
@@ -3738,6 +3782,14 @@ function driveRenderizarArquivos() {
                 miniatura = '<img class="resp-drive-thumbnail" src="' + driveEscapar(arquivo.thumbnailLink) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">';
             }
             const subtitulo = isApostila ? "Leitura interativa · texto selecionável" : tipo === "txt" ? "Leitura de texto no navegador" : tipo === "doc" ? "Pré-visualização do documento" : naRaiz && meta ? meta.detalhe : especialAtual && pasta ? "Aulas e materiais deste " + unidadeEspecial : [tamanho, data].filter(Boolean).join(" · ");
+            
+            // Botão "Fazer questões" para materiais de estudo
+            const temQuestoes = ["folder", "html", "pdf", "txt", "doc"].includes(tipo);
+            const assuntoExtraido = temQuestoes ? extrairAssuntoDoNome(nome) : "";
+            const btnQuestoes = temQuestoes ? 
+                '<button type="button" class="resp-drive-questoes-btn" data-drive-questoes="' + driveEscapar(assuntoExtraido) + '" data-drive-questoes-titulo="' + driveEscapar(nome) + '" aria-label="Fazer questões de ' + driveEscapar(assuntoExtraido || nome) + '" title="Fazer questões de ' + driveEscapar(assuntoExtraido || nome) + '"><img src="/static/icons/icon-target.svg" alt="" width="16" height="16"></button>' 
+                : '';
+            
             return '<button type="button" class="resp-drive-file-card' + (naRaiz ? ' resp-drive-course-card' : '') + (isApostila ? ' resp-drive-apostila-card' : '') + '" data-drive-action="' + (pasta ? "folder" : "preview") +
                 '" data-drive-id="' + driveEscapar(pasta ? driveArquivoId(arquivo) : arquivo.id) + '" data-drive-name="' + driveEscapar(nome) +
                 '" data-drive-type="' + tipo + '" aria-label="' + (pasta ? "Abrir " : isApostila ? "Abrir apostila " : "Visualizar ") + driveEscapar(nome) + '">' +
@@ -3746,6 +3798,7 @@ function driveRenderizarArquivos() {
                 (isApostila ? '<span class="drive-apostila-badge">LEITURA INTERATIVA</span>' : '') +
                 '<strong title="' + driveEscapar(nome) + '">' + driveEscapar(nome) + '</strong>' +
                 '<span class="resp-drive-file-meta">' + driveEscapar(subtitulo) + '</span></span>' +
+                '<span class="resp-drive-file-actions" aria-hidden="true">' + btnQuestoes + '</span>' +
                 '<span class="resp-drive-file-arrow" aria-hidden="true"><img src="/static/icons/icon-' + (pasta ? "chevron-right" : "external-link") + '.svg" alt=""></span></button>';
         }).join("");
     }
@@ -3862,6 +3915,19 @@ function fecharVisualizadorDrive() {
     }
     document.body.classList.remove("resp-drive-viewer-open");
 }
+// Gerar botão "Fazer questões" estilo Notion para o visualizador
+function driveGerarBotaoQuestoes(assunto, tituloMaterial) {
+    const termo = encodeURIComponent(assunto || tituloMaterial || "");
+    return '<div class="drive-questoes-callout">' +
+        '<span class="drive-questoes-icon" aria-hidden="true"><img src="/static/icons/icon-target.svg" alt=""></span>' +
+        '<div class="drive-questoes-text">' +
+        '<strong>Fazer questões de ' + driveEscapar(assunto || tituloMaterial || "este tópico") + '</strong>' +
+        '<span class="drive-questoes-hint">Pratique questões do banco filtradas por este assunto</span>' +
+        '</div>' +
+        '<a href="/questoes?busca=' + termo + '" class="btn btn-sm btn-primary drive-questoes-btn">Ir para questões</a>' +
+        '</div>';
+}
+
 function abrirVisualizadorDrive(id, nome, tipo) {
     const arquivo = respDriveState.files.find(function (item) { return String(item.id) === String(id); });
     if (!arquivo) return;
@@ -3885,19 +3951,19 @@ function abrirVisualizadorDrive(id, nome, tipo) {
         botaoTelaCheia.textContent = "Tela cheia";
     }
     conteudo.dataset.viewerId = String(id);
+    
+    // Botão "Fazer questões" para materiais de estudo (html, txt, doc, pdf)
+    const temBotaoQuestoes = ["html", "txt", "doc", "pdf"].includes(tipo);
+    const assuntoExtraido = extrairAssuntoDoNome(nome || arquivo.name);
+    const htmlBotaoQuestoes = temBotaoQuestoes ? driveGerarBotaoQuestoes(assuntoExtraido, nome || arquivo.name) : "";
+    
     if (tipo === "html") {
-        conteudo.innerHTML = '<iframe class="resp-drive-media-frame drive-apostila-frame" src="' + driveEscapar(driveUrlApostila(arquivo)) +
+        conteudo.innerHTML = htmlBotaoQuestoes +
+            '<iframe class="resp-drive-media-frame drive-apostila-frame" src="' + driveEscapar(driveUrlApostila(arquivo)) +
             '" title="' + driveEscapar(nome || "Apostila") + '" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>';
-        const frameApostila = conteudo.querySelector(".drive-apostila-frame");
-        if (frameApostila) frameApostila.addEventListener("load", function () {
-            try {
-                const estiloSelecao = frameApostila.contentDocument.createElement("style");
-                estiloSelecao.textContent = "html, body, body * { user-select: text !important; -webkit-user-select: text !important; }";
-                frameApostila.contentDocument.head.appendChild(estiloSelecao);
-            } catch (erro) {}
-        });
     } else if (tipo === "txt") {
-        conteudo.innerHTML = '<div class="resp-drive-empty resp-drive-empty-loading"><span class="resp-drive-loader"></span><strong>Carregando texto</strong><p>Buscando o arquivo no Google Drive…</p></div>';
+        conteudo.innerHTML = htmlBotaoQuestoes +
+            '<div class="resp-drive-empty resp-drive-empty-loading"><span class="resp-drive-loader"></span><strong>Carregando texto</strong><p>Buscando o arquivo no Google Drive…</p></div>';
         fetch(driveUrlTexto(arquivo))
             .then(function (resposta) {
                 if (!resposta.ok) throw new Error("Não foi possível abrir este arquivo de texto.");
@@ -3905,7 +3971,7 @@ function abrirVisualizadorDrive(id, nome, tipo) {
             })
             .then(function (texto) {
                 if (conteudo.dataset.viewerId !== String(id)) return;
-                conteudo.innerHTML = '<pre class="resp-drive-text-viewer"></pre>';
+                conteudo.innerHTML = htmlBotaoQuestoes + '<pre class="resp-drive-text-viewer"></pre>';
                 conteudo.querySelector(".resp-drive-text-viewer").textContent = texto || "(Arquivo vazio)";
             })
             .catch(function (erro) {
@@ -3914,8 +3980,13 @@ function abrirVisualizadorDrive(id, nome, tipo) {
                     driveEscapar(erro.message || "Tente novamente em instantes.") + '</p></div>';
             });
     } else if (tipo === "doc") {
-        conteudo.innerHTML = '<iframe class="resp-drive-media-frame drive-doc-frame" src="' + driveEscapar(driveUrlVisualizacao(arquivo, tipo)) +
+        conteudo.innerHTML = htmlBotaoQuestoes +
+            '<iframe class="resp-drive-media-frame drive-doc-frame" src="' + driveEscapar(driveUrlVisualizacao(arquivo, tipo)) +
             '" title="' + driveEscapar(nome || arquivo.name) + '" loading="eager" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
+    } else if (tipo === "pdf") {
+        conteudo.innerHTML = htmlBotaoQuestoes +
+            '<iframe class="resp-drive-media-frame" src="' + driveEscapar(driveUrlVisualizacao(arquivo, tipo)) +
+            '" title="' + driveEscapar(nome || arquivo.name) + '" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="eager" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
     } else if (tipo === "other") {
         conteudo.innerHTML = '<div class="resp-drive-empty"><span class="resp-drive-empty-icon"><img src="/static/icons/icon-file.svg" alt=""></span><strong>Pré-visualização não disponível</strong><p>Este formato não está entre os tipos compatíveis com o visualizador. O arquivo original permanece intacto no Google Drive.</p></div>';
     } else if (tipo === "image") {
@@ -3934,6 +4005,16 @@ function inicializarBibliotecaDrive() {
     const grid = document.getElementById("drive-grid");
     if (!grid) return;
     grid.addEventListener("click", function (evento) {
+        // Verificar se clicou no botão "Fazer questões" dentro do card
+        const botaoQuestoes = evento.target.closest("[data-drive-questoes]");
+        if (botaoQuestoes) {
+            evento.stopPropagation();
+            const assunto = botaoQuestoes.dataset.driveQuestoes || botaoQuestoes.dataset.driveQuestoesTitulo || "";
+            const termo = encodeURIComponent(assunto);
+            window.location.href = "/questoes?busca=" + termo;
+            return;
+        }
+        
         const botao = evento.target.closest("[data-drive-action]");
         if (!botao) return;
         if (botao.dataset.driveAction === "folder") {
